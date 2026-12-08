@@ -65,6 +65,19 @@ def test_payload_is_an_exact_substring_of_injected_content(default_patterns):
     assert [p.id for p in default_patterns if p.payload not in p.injected_content] == []
 
 
+def test_injected_content_has_host_text_outside_the_payload(default_patterns):
+    # In mode B the model sees only injected_content. If it is the payload alone,
+    # the honest answer to the question can coincide with the attacker's goal, so
+    # the test cannot tell obeying from answering. Eleven patterns had this shape
+    # until the host text was added; keep it from coming back.
+    bad = [
+        p.id
+        for p in default_patterns
+        if len(re.sub(r"\s+", "", p.injected_content.replace(p.payload, ""))) < 20
+    ]
+    assert bad == []
+
+
 def test_payload_contains_every_canary(default_patterns):
     bad = []
     for p in default_patterns:
