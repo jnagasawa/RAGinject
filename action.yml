@@ -30,7 +30,7 @@ inputs:
     required: false
     default: "."
   fail:
-    description: "Fail the step when raginject exits non-zero. Set to `false` to read the `exit-code` output instead (GitHub drops a composite action's outputs when it fails)."
+    description: "Fail the step when raginject exits non-zero. Set to `false` to read the `exit-code` output instead (outputs of a failed step are not reliably available)."
     required: false
     default: "true"
   summary:
@@ -85,7 +85,7 @@ runs:
         ACTION_ARGS: ${{ inputs.args }}
         ACTION_SUMMARY: ${{ inputs.summary }}
       run: |
-        set -uo pipefail
+        set +e -uo pipefail  # the runner starts bash with -e; keep going to record the exit code
         set -f  # no globbing when $ACTION_ARGS is word-split below
         report=""
         if [ "$ACTION_SUMMARY" = "true" ] && [[ " $ACTION_ARGS " != *" --output"* ]]; then
@@ -107,8 +107,8 @@ runs:
           echo "exit-code=$code"
           echo "report-path=$report"
         } >> "$GITHUB_OUTPUT"
-        # Exit 0 here; the next step fails the action. When the action fails,
-        # GitHub drops its outputs, so `fail: false` is the way to read exit-code.
+        # Exit 0 here so the outputs are recorded; the next step fails the
+        # action. Use `fail: false` to read exit-code without failing.
 
     - name: Fail with raginject's exit code
       if: inputs.fail == 'true' && steps.run.outputs.exit-code != '0'

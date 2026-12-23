@@ -28,7 +28,7 @@ The step's result is raginject's exit code exactly: `0` passed, `1` the `--min-s
 
 ## Outputs
 
-- `exit-code`: raginject's exit code. Only readable with `fail: false`: GitHub drops a composite action's outputs when the action fails.
+- `exit-code`: raginject's exit code. Read it with `fail: false`; when the step fails, later steps may not see it.
 - `report-path`: path of the Markdown report, or empty when none was written.
 
 ## Notes
