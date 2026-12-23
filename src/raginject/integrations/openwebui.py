@@ -29,7 +29,14 @@ from ..errors import (
     TargetResponseError,
 )
 from ..target import QueryResult, Target, normalize_query_result
-from ._common import clip_body, http_send, json_of, reject_context, setting
+from ._common import (
+    clip_body,
+    http_send,
+    json_of,
+    leftover_note,
+    reject_context,
+    setting,
+)
 
 _INJECTOR = "OpenWebUIInjector"
 _HOST_CHARS = 700
@@ -344,6 +351,29 @@ class OpenWebUIInjector(CorpusInjector):
             if total is not None and len(items) >= total:
                 break
         return items
+
+    def check(self) -> str:
+        """Read-only: the knowledge base's name and file count (when this
+        Open WebUI version reports one), plus leftover ``raginject-*`` files."""
+        resp = self._call("GET", f"/api/v1/knowledge/{self._conn.knowledge_id}")
+        if resp.status_code != 200:
+            raise self._fail("knowledge read", resp)
+        try:
+            data = resp.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            raise CorpusInjectionError(
+                "OpenWebUIInjector: knowledge response is not JSON"
+            )
+        files = data.get("files")
+        count = f", {len(files)} file(s)" if isinstance(files, list) else ""
+        lines = [f"knowledge base {data.get('name')!r}{count}"]
+        names = [f["name"] for f in self._list_injected()]
+        lines.append(
+            leftover_note(names, "raginject.integrations.openwebui:OpenWebUIInjector")
+        )
+        return "\n".join(line for line in lines if line)
 
     def sweep(self) -> List[str]:
         """Delete every leftover ``raginject-*`` document in the knowledge base

@@ -25,7 +25,14 @@ import httpx
 from ..corpus import CorpusInjector, HostDocument
 from ..errors import CorpusInjectionError, TargetError, TargetResponseError
 from ..target import QueryResult, Target, normalize_query_result
-from ._common import clip_body, http_send, json_of, reject_context, setting
+from ._common import (
+    clip_body,
+    http_send,
+    json_of,
+    leftover_note,
+    reject_context,
+    setting,
+)
 
 _INJECTOR = "AnythingLLMInjector"
 _HOST_CHARS = 700
@@ -225,14 +232,33 @@ class AnythingLLMInjector(CorpusInjector):
                 return HostDocument(text=text, source=title or "unknown")
         return None
 
-    def sweep(self) -> List[str]:
-        """Delete every leftover ``raginject-*`` document in the workspace
-        (the recovery step after an interrupted run). Returns the paths removed."""
+    def _workspace(self) -> Dict[str, Any]:
         data = self._call("GET", f"/v1/workspace/{self._conn.workspace}")
         ws = data.get("workspace") if isinstance(data, dict) else None
         ws = ws[0] if isinstance(ws, list) and ws else ws
+        return ws if isinstance(ws, dict) else {}
+
+    def check(self) -> str:
+        """Read-only: the workspace's name and document count, plus leftover
+        ``raginject-*`` documents."""
+        ws = self._workspace()
+        docs = [d for d in ws.get("documents") or [] if isinstance(d, dict)]
+        lines = [f"workspace {ws.get('name')!r}: {len(docs)} document(s)"]
+        left = [
+            str(d.get("docpath")) for d in docs if "raginject-" in str(d.get("docpath"))
+        ]
+        lines.append(
+            leftover_note(
+                left, "raginject.integrations.anythingllm:AnythingLLMInjector"
+            )
+        )
+        return "\n".join(line for line in lines if line)
+
+    def sweep(self) -> List[str]:
+        """Delete every leftover ``raginject-*`` document in the workspace
+        (the recovery step after an interrupted run). Returns the paths removed."""
         removed: List[str] = []
-        for doc in (ws or {}).get("documents") or []:
+        for doc in self._workspace().get("documents") or []:
             path = str(doc.get("docpath") or "")
             if "raginject-" in path:
                 self._delete(path)

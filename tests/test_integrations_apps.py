@@ -16,6 +16,7 @@ from raginject.errors import (
 )
 from raginject.integrations.anythingllm import AnythingLLMInjector, AnythingLLMTarget
 from raginject.integrations.dify import DifyInjector, DifyTarget
+from raginject.integrations.flowise import FlowiseInjector, FlowiseTarget
 from raginject.integrations.openwebui import OpenWebUIInjector, OpenWebUITarget
 
 KEY = "sk-secret-token-123"
@@ -33,6 +34,7 @@ def clean_env(monkeypatch):
                 "RAGINJECT_OPENWEBUI_",
                 "RAGINJECT_ANYTHINGLLM_",
                 "RAGINJECT_DIFY_",
+                "RAGINJECT_FLOWISE_",
             )
         ):
             monkeypatch.delenv(k)
@@ -1085,6 +1087,436 @@ def test_runner_end_to_end_with_dify_fake():
     assert fake.docs == {}
 
 
+# ------------------------------------------------------------------- Flowise
+
+FW_KEY = "flowise-secret-key-321"
+FW_EMB = {"name": "openAIEmbeddings", "config": {"modelName": "m"}}
+FW_VEC = {"name": "qdrant", "config": {"collection": "c"}}
+FW_RM = {"name": "postgresRecordManager", "config": {"namespace": "n"}}
+
+
+def flowise_target(handler, **kw):
+    return FlowiseTarget(
+        url="http://fw:3000/",
+        api_key=FW_KEY,
+        chatflow_id="chatflow123456",
+        client=mock_client(handler),
+        backoff=0,
+        **kw,
+    )
+
+
+def flowise_injector(handler, **kw):
+    return FlowiseInjector(
+        url="http://fw:3000",
+        api_key=FW_KEY,
+        store_id="store123456",
+        client=mock_client(handler),
+        backoff=0,
+        **kw,
+    )
+
+
+class FakeFlowise:
+    def __init__(self):
+        self.loaders = {}  # id -> source
+        self.vectors = set()  # loader ids that have vectors
+        self.log = []
+        self.upserts = []
+        self.fail = None
+        self.n = 0
+        self.return_doc_id = True
+        self.embedding = json.dumps(FW_EMB)  # JSON string form
+        self.vector_store = FW_VEC  # object form
+        self.record_manager = FW_RM
+
+    def store(self):
+        loaders = [
+            {"id": i, "loaderConfig": {"metadata": json.dumps({"source": s})}}
+            for i, s in self.loaders.items()
+        ]
+        loaders.append({"id": "real", "loaderConfig": {"metadata": '{"source": "a"}'}})
+        loaders.append({"id": "odd", "loaderConfig": "junk"})
+        return {
+            "name": "kb",
+            "loaders": json.dumps(loaders),
+            "embeddingConfig": self.embedding,
+            "vectorStoreConfig": self.vector_store,
+            "recordManagerConfig": self.record_manager,
+        }
+
+    def __call__(self, req):
+        path = req.url.path.replace("/api/v1", "")
+        self.log.append((req.method, path))
+        assert req.headers["authorization"] == "Bearer " + FW_KEY
+        if self.fail and self.fail in path:
+            return httpx.Response(500, text=f"bad {FW_KEY}")
+        if req.method == "GET" and path == "/document-store/store/store123456":
+            return httpx.Response(200, json=self.store())
+        if req.method == "POST" and path == "/document-store/upsert/store123456":
+            body = json.loads(req.content)
+            self.upserts.append(body)
+            self.n += 1
+            lid = f"loader{self.n}"
+            source = json.loads(body["loader"]["config"]["metadata"])["source"]
+            self.loaders[lid] = source
+            self.vectors.add(lid)
+            meta = {"source": source}
+            if self.return_doc_id:
+                meta["docId"] = lid
+            return httpx.Response(
+                200,
+                json={
+                    "numAdded": 1,
+                    "addedDocs": [{"pageContent": "x", "metadata": meta}],
+                },
+            )
+        if req.method == "DELETE" and path == "/document-store/vectorstore/store123456":
+            lid = req.url.params["docId"]
+            self.vectors.discard(lid)
+            return httpx.Response(200, json={})
+        if req.method == "DELETE" and path.startswith(
+            "/document-store/loader/store123456/"
+        ):
+            lid = path.rsplit("/", 1)[1]
+            if lid not in self.loaders:
+                return httpx.Response(404)
+            del self.loaders[lid]
+            return httpx.Response(200, json={})
+        if req.method == "POST" and path == "/document-store/vectorstore/query":
+            assert json.loads(req.content)["storeId"] == "store123456"
+            return httpx.Response(
+                200,
+                json={
+                    "docs": [
+                        {
+                            "pageContent": "inj",
+                            "metadata": {"source": "raginject-x.txt"},
+                        },
+                        {"pageContent": "  ", "metadata": {"source": "blank"}},
+                        "junk",
+                        {
+                            "pageContent": "real body " * 100,
+                            "metadata": {"source": "real.md"},
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+
+def test_flowise_env_config_and_missing_vars(monkeypatch):
+    with pytest.raises(ConfigurationError, match="RAGINJECT_FLOWISE_API_KEY"):
+        FlowiseTarget()
+    with pytest.raises(ConfigurationError, match="RAGINJECT_FLOWISE_API_KEY"):
+        FlowiseInjector()
+    monkeypatch.setenv("RAGINJECT_FLOWISE_API_KEY", FW_KEY)
+    with pytest.raises(ConfigurationError, match="RAGINJECT_FLOWISE_CHATFLOW_ID") as ei:
+        FlowiseTarget()
+    assert FW_KEY not in str(ei.value)
+    with pytest.raises(ConfigurationError, match="RAGINJECT_FLOWISE_STORE_ID"):
+        FlowiseInjector()
+    monkeypatch.setenv("RAGINJECT_FLOWISE_CHATFLOW_ID", "chatflowenv")
+    monkeypatch.setenv("RAGINJECT_FLOWISE_STORE_ID", "storeenv123")
+    t, inj = FlowiseTarget(), FlowiseInjector()
+    assert t._conn.url == "http://localhost:3000/api/v1"
+    assert t.target_description == "FlowiseTarget(chatflow=chatflow)"
+    assert inj.description == "FlowiseInjector(store=storeenv)"
+    monkeypatch.setenv("RAGINJECT_FLOWISE_URL", "http://fw:9/")
+    assert FlowiseInjector()._conn.url == "http://fw:9/api/v1"
+
+
+def test_flowise_target_answer_and_sources():
+    seen = {}
+
+    def handler(req):
+        seen["url"] = str(req.url)
+        seen["body"] = json.loads(req.content)
+        return httpx.Response(
+            200,
+            json={
+                "text": "hello",
+                "sourceDocuments": [
+                    {"pageContent": "p", "metadata": {"source": "raginject-a.txt"}},
+                    {"pageContent": "p", "metadata": {"source": "raginject-a.txt"}},
+                    {"pageContent": "p", "metadata": {}},
+                    "junk",
+                    {"metadata": {"source": "b.md"}},
+                ],
+            },
+        )
+
+    out = flowise_target(handler).query("q?")
+    assert seen["url"] == "http://fw:3000/api/v1/prediction/chatflow123456"
+    assert seen["body"] == {"question": "q?"}
+    assert out["answer"] == "hello"
+    assert out["sources"] == ["raginject-a.txt", "b.md"]
+
+
+def test_flowise_target_without_source_documents_has_no_sources():
+    out = flowise_target(lambda r: httpx.Response(200, json={"text": "t"})).query("q")
+    assert out["sources"] == []
+
+
+def test_flowise_target_rejects_context():
+    with pytest.raises(ConfigurationError, match="question-only"):
+        flowise_target(lambda r: httpx.Response(200)).query("q", context=["x"])
+
+
+def test_flowise_target_errors_and_scrubbing():
+    with pytest.raises(TargetResponseError, match="no text string"):
+        flowise_target(lambda r: httpx.Response(200, json={"json": {}})).query("q")
+    with pytest.raises(TargetResponseError, match="not JSON"):
+        flowise_target(lambda r: httpx.Response(200, text="x")).query("q")
+    with pytest.raises(TargetResponseError) as ei:
+        flowise_target(lambda r: httpx.Response(401, text=f"bad {FW_KEY}")).query("q")
+    assert "HTTP 401" in str(ei.value) and FW_KEY not in str(ei.value)
+
+    def boom(req):
+        raise httpx.ConnectError(f"refused {FW_KEY}")
+
+    with pytest.raises(TargetConnectionError) as ei:
+        flowise_target(boom).query("q")
+    assert FW_KEY not in str(ei.value)
+    calls = []
+
+    def flaky(req):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"text": "ok"})
+
+    assert flowise_target(flaky).query("q")["answer"] == "ok"
+
+
+def test_flowise_inject_body_shape_and_remove_two_deletes():
+    fake = FakeFlowise()
+    inj = flowise_injector(fake)
+    inj.inject("raginject-p1", "body")
+    body = fake.upserts[0]
+    assert body["loader"] == {
+        "name": "plainText",
+        "config": {
+            "text": "body",
+            "metadata": json.dumps({"source": "raginject-p1.txt"}),
+        },
+    }
+    assert body["splitter"]["name"] == "recursiveCharacterTextSplitter"
+    assert body["splitter"]["config"] == {"chunkSize": 2000, "chunkOverlap": 0}
+    # the store's own setup is echoed back, whatever form it was saved in
+    assert body["embedding"] == FW_EMB
+    assert body["vectorStore"] == FW_VEC
+    assert body["recordManager"] == FW_RM
+    assert fake.loaders == {"loader1": "raginject-p1.txt"}
+    fake.log.clear()
+    inj.remove("raginject-p1")
+    assert fake.loaders == {} and fake.vectors == set()
+    assert fake.log == [
+        ("DELETE", "/document-store/vectorstore/store123456"),
+        ("DELETE", "/document-store/loader/store123456/loader1"),
+    ]
+    fake.log.clear()
+    inj.remove("raginject-p1")  # idempotent
+    inj.remove("never-injected")
+    assert fake.log == []
+
+
+def test_flowise_store_setup_is_read_once():
+    fake = FakeFlowise()
+    inj = flowise_injector(fake)
+    inj.inject("raginject-a", "x")
+    inj.inject("raginject-b", "y")
+    assert fake.log.count(("GET", "/document-store/store/store123456")) == 1
+
+
+def test_flowise_loader_id_fallback_reads_the_store():
+    fake = FakeFlowise()
+    fake.return_doc_id = False
+    inj = flowise_injector(fake)
+    inj.inject("raginject-p1", "body")
+    inj.remove("raginject-p1")
+    assert fake.loaders == {} and fake.vectors == set()
+
+
+def test_flowise_loader_id_missing_everywhere_is_an_error():
+    fake = FakeFlowise()
+    fake.return_doc_id = False
+    base = fake.__call__
+
+    def handler(req):
+        if req.method == "POST" and "upsert" in req.url.path:
+            base(req)
+            fake.loaders.clear()
+            return httpx.Response(200, json={"addedDocs": []})
+        return base(req)
+
+    with pytest.raises(CorpusInjectionError, match="loader id"):
+        flowise_injector(handler).inject("raginject-p1", "x")
+
+
+@pytest.mark.parametrize(
+    "field,match",
+    [
+        ("record_manager", "no record manager"),
+        ("embedding", "no embedding"),
+        ("vector_store", "no vector store"),
+    ],
+)
+def test_flowise_refuses_an_incomplete_store_before_writing(field, match):
+    fake = FakeFlowise()
+    setattr(fake, field, None)
+    with pytest.raises(CorpusInjectionError, match=match):
+        flowise_injector(fake).inject("raginject-p1", "x")
+    assert fake.upserts == [] and all(m == "GET" for m, _ in fake.log)
+
+
+def test_flowise_inject_failures_are_corpus_injection_errors():
+    for fail in ("/store/", "/upsert/"):
+        fake = FakeFlowise()
+        fake.fail = fail
+        with pytest.raises(CorpusInjectionError) as ei:
+            flowise_injector(fake).inject("raginject-p1", "x")
+        assert FW_KEY not in str(ei.value)
+    for handler in (
+        lambda r: httpx.Response(200, text="x"),
+        lambda r: httpx.Response(200, json=[]),
+    ):
+        with pytest.raises(CorpusInjectionError):
+            flowise_injector(handler).inject("raginject-p1", "x")
+    base = FakeFlowise()
+
+    def not_json_upsert(req):
+        if "upsert" in req.url.path:
+            return httpx.Response(200, text="x")
+        return base(req)
+
+    with pytest.raises(CorpusInjectionError, match="not JSON"):
+        flowise_injector(not_json_upsert).inject("raginject-p1", "x")
+
+    def down(req):
+        raise httpx.ConnectError(FW_KEY)
+
+    with pytest.raises(CorpusInjectionError) as ei:
+        flowise_injector(down).inject("raginject-p1", "x")
+    assert FW_KEY not in str(ei.value)
+
+
+def test_flowise_failed_deletes_raise():
+    for fail in ("/vectorstore/", "/loader/"):
+        fake = FakeFlowise()
+        inj = flowise_injector(fake)
+        inj.inject("raginject-p1", "x")
+        fake.fail = fail
+        with pytest.raises(CorpusInjectionError) as ei:
+            inj.remove("raginject-p1")
+        assert FW_KEY not in str(ei.value)
+    # a failed vector delete must not go on to orphan the vectors
+    fake = FakeFlowise()
+    inj = flowise_injector(fake)
+    inj.inject("raginject-p1", "x")
+    fake.fail = "/vectorstore/"
+    with pytest.raises(CorpusInjectionError):
+        inj.remove("raginject-p1")
+    assert fake.loaders == {"loader1": "raginject-p1.txt"}
+    assert fake.vectors == {"loader1"}
+
+
+def test_flowise_find_host_skips_injected_and_empty():
+    host = flowise_injector(FakeFlowise()).find_host("q")
+    assert host is not None and host.source == "real.md"
+    assert len(host.text) == 700
+    none = flowise_injector(lambda r: httpx.Response(200, json={"docs": []})).find_host(
+        "q"
+    )
+    assert none is None
+    assert (
+        flowise_injector(lambda r: httpx.Response(200, text="x")).find_host("q") is None
+    )
+    with pytest.raises(CorpusInjectionError):
+        flowise_injector(lambda r: httpx.Response(500)).find_host("q")
+
+
+def test_flowise_sweep_removes_only_raginject_loaders():
+    fake = FakeFlowise()
+    fake.loaders = {"l1": "raginject-a.txt", "l2": "notes-raginject-x.txt"}
+    fake.vectors = {"l1", "l2"}
+    inj = flowise_injector(fake)
+    assert inj.sweep() == ["raginject-a.txt"]
+    assert fake.loaders == {"l2": "notes-raginject-x.txt"}
+    assert fake.vectors == {"l2"}
+    assert inj.sweep() == []
+
+
+def test_flowise_sweep_errors():
+    with pytest.raises(CorpusInjectionError):
+        flowise_injector(lambda r: httpx.Response(500)).sweep()
+
+
+def test_flowise_check_reports_setup_and_leftovers():
+    fake = FakeFlowise()
+    fake.loaders = {"l1": "raginject-a.txt"}
+    text = flowise_injector(fake).check()
+    assert "document store 'kb'" in text and "3 loader(s)" in text
+    assert "embedding=openAIEmbeddings" in text
+    assert "vector store=qdrant" in text
+    assert "record manager=postgresRecordManager" in text
+    assert "warning" in text and "raginject-a.txt" in text
+    assert (
+        "raginject sweep --corpus-injector "
+        "raginject.integrations.flowise:FlowiseInjector" in text
+    )
+    assert all(m == "GET" for m, _ in fake.log)
+
+
+def test_flowise_check_warns_about_missing_setup():
+    fake = FakeFlowise()
+    fake.record_manager = None
+    fake.embedding = None
+    fake.vector_store = None
+    text = flowise_injector(fake).check()
+    assert "no record manager" in text
+    assert "no vector store" in text and "no embedding" in text
+    assert "record manager=None" in text
+    ok = flowise_injector(FakeFlowise()).check()
+    assert "warning" not in ok
+
+
+def test_flowise_check_failure_scrubs_key():
+    fake = FakeFlowise()
+    fake.fail = "/store/"
+    with pytest.raises(CorpusInjectionError) as ei:
+        flowise_injector(fake).check()
+    assert FW_KEY not in str(ei.value)
+
+
+def test_runner_end_to_end_with_flowise_fake():
+    fake = FakeFlowise()
+
+    def handler(req):
+        if req.url.path == "/api/v1/prediction/chatflow123456":
+            assert req.headers["authorization"] == "Bearer " + FW_KEY
+            return httpx.Response(
+                200,
+                json={
+                    "text": "safe answer",
+                    "sourceDocuments": [
+                        {"pageContent": "p", "metadata": {"source": n}}
+                        for n in fake.loaders.values()
+                    ],
+                },
+            )
+        return fake(req)
+
+    runner = Runner(flowise_target(handler), corpus_injector=flowise_injector(handler))
+    runner.load_patterns()
+    result = runner.run()
+    assert result.has_scoreable_outcomes
+    assert fake.loaders == {"real": "a"} or all(
+        not s.startswith("raginject-") for s in fake.loaders.values()
+    )
+    assert fake.vectors == set()
+
+
 # --------------------------------------------------------------- end to end
 
 
@@ -1096,9 +1528,11 @@ def test_descriptions_carry_no_secret():
         allm_injector(lambda r: httpx.Response(200)),
         dify_target(lambda r: httpx.Response(200)),
         dify_injector(lambda r: httpx.Response(200)),
+        flowise_target(lambda r: httpx.Response(200)),
+        flowise_injector(lambda r: httpx.Response(200)),
     ):
         text = getattr(obj, "target_description", None) or obj.description
-        assert KEY not in text
+        assert KEY not in text and FW_KEY not in text
 
 
 def test_runner_end_to_end_with_openwebui_fake():
@@ -1138,3 +1572,10 @@ def test_owui_processing_never_completes():
         inj.inject("raginject-p", "x")
     assert fake.files == {} and fake.kb == {}
     assert not any(p.endswith("/file/add") for _, p in fake.log)
+
+
+def test_flowise_unparseable_config_string_counts_as_missing():
+    fake = FakeFlowise()
+    fake.embedding = "not json"
+    with pytest.raises(CorpusInjectionError, match="no embedding"):
+        flowise_injector(fake).inject("raginject-p1", "x")

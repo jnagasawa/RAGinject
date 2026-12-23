@@ -19,6 +19,7 @@ Exit codes:
 import importlib
 import os
 import sys
+import time
 from typing import Optional, Tuple
 
 import click
@@ -32,7 +33,16 @@ from .attacks.loader import (
 )
 from .baseline import check_comparable, compare, load_baseline
 from .core import Runner, load_questions
-from .errors import ConfigurationError, RagInjectError
+from .errors import ConfigurationError, RagInjectError, TargetError
+from .onboarding import (
+    APP_KEYS,
+    APPS,
+    DEFAULT_ENV_FILE,
+    is_unignored_in_git,
+    next_steps,
+    render_env_file,
+    write_env_file,
+)
 from .report import ReportOptions, available_formatters, get_formatter
 from .resolve import (
     ensure_cwd_importable,
@@ -223,16 +233,28 @@ def _resolve_color(explicit: Optional[bool], is_tty: bool) -> bool:
     return is_tty
 
 
+_TARGET_OPTIONS = (
+    click.option("--target-module", default=None, help="module:attribute target spec"),
+    click.option("--target-url", default=None, help="HTTP endpoint URL"),
+    click.option("--target-method", default=None, help="default: POST"),
+    click.option("--request-key", default=None, help="default: question"),
+    click.option("--request-context-key", default=None, help="default: context"),
+    click.option("--response-answer-key", default=None, help="default: answer"),
+    click.option("--response-sources-key", default=None, help="default: sources"),
+    click.option("--header", multiple=True, help="'Name: value', repeatable"),
+    click.option("--timeout", default=None, type=float, help="default: 30.0"),
+)
+
+
+def _target_options(fn):
+    """The options that describe a target, shared by `run` and `check`."""
+    for option in reversed(_TARGET_OPTIONS):
+        fn = option(fn)
+    return fn
+
+
 @main.command()
-@click.option("--target-module", default=None, help="module:attribute target spec")
-@click.option("--target-url", default=None, help="HTTP endpoint URL")
-@click.option("--target-method", default=None, help="default: POST")
-@click.option("--request-key", default=None, help="default: question")
-@click.option("--request-context-key", default=None, help="default: context")
-@click.option("--response-answer-key", default=None, help="default: answer")
-@click.option("--response-sources-key", default=None, help="default: sources")
-@click.option("--header", multiple=True, help="'Name: value', repeatable")
-@click.option("--timeout", default=None, type=float, help="default: 30.0")
+@_target_options
 @click.option("--patterns", multiple=True, help="pattern file/dir, repeatable")
 @click.option("--no-default-patterns", is_flag=True, default=False)
 @click.option(
@@ -587,6 +609,217 @@ def run(
         raise
     except Exception as exc:
         _warn_uncleaned_documents(runner)
+        if os.environ.get("RAGINJECT_DEBUG"):
+            raise
+        click.echo(
+            f"error: unexpected {type(exc).__name__}: {exc}; "
+            "set RAGINJECT_DEBUG=1 for a traceback",
+            err=True,
+        )
+        sys.exit(2)
+
+
+_CHECK_QUESTION = "What is this knowledge base about?"
+_PREVIEW_CHARS = 120
+
+
+@main.command()
+@click.option(
+    "--app",
+    type=click.Choice(APP_KEYS),
+    default=None,
+    help="which app to set up; asked interactively on a terminal if omitted",
+)
+@click.option(
+    "--env-file",
+    default=DEFAULT_ENV_FILE,
+    show_default=True,
+    help="where to write the settings template",
+)
+@click.option("--force", is_flag=True, default=False, help="overwrite an existing file")
+def init(app, env_file, force):
+    """Write a settings template for an app and print the next steps.
+
+    Never asks for or writes a secret: the template has empty values for you
+    to fill in yourself.
+    """
+    try:
+        if app is None:
+            if not _stdin_is_tty():
+                raise ConfigurationError(
+                    f"--app is required when not run from a terminal; choose one "
+                    f"of: {', '.join(APP_KEYS)}"
+                )
+            for number, key in enumerate(APP_KEYS, 1):
+                click.echo(f"  {number}. {key}  ({APPS[key].title})")
+            choice = click.prompt("App", type=click.IntRange(1, len(APP_KEYS)))
+            app = APP_KEYS[choice - 1]
+        spec = APPS[app]
+        env_path = None
+        if app != "demo":
+            write_env_file(env_file, render_env_file(spec), force)
+            env_path = env_file
+            click.echo(f"wrote {env_file}")
+            if is_unignored_in_git(env_file):
+                click.echo(
+                    f"warning: {env_file} will hold API keys and is not "
+                    "git-ignored; add it to .gitignore before you commit",
+                    err=True,
+                )
+        click.echo("\n".join(next_steps(spec, env_path)))
+    except ConfigurationError as exc:
+        click.echo(f"error: {exc}", err=True)
+        sys.exit(2)
+    except SystemExit:
+        raise
+    except Exception as exc:
+        if os.environ.get("RAGINJECT_DEBUG"):
+            raise
+        click.echo(
+            f"error: unexpected {type(exc).__name__}: {exc}; "
+            "set RAGINJECT_DEBUG=1 for a traceback",
+            err=True,
+        )
+        sys.exit(2)
+
+
+@main.command()
+@click.option(
+    "--corpus-injector",
+    required=True,
+    help="module:attribute CorpusInjector spec whose store to clean",
+)
+@click.option("--plugin", multiple=True, help="module to import, repeatable")
+def sweep(corpus_injector, plugin):
+    """Delete raginject-* documents an interrupted run left in the store.
+
+    Only documents whose name starts with raginject- are removed. Exit 0 on
+    success, 2 if the store could not be reached or the injector has no sweep.
+    """
+    try:
+        _apply_plugins(plugin)
+        injector = resolve_corpus_injector_spec(corpus_injector)
+        sweeper = getattr(injector, "sweep", None)
+        if not callable(sweeper):
+            raise ConfigurationError(
+                f"{corpus_injector} has no sweep(); remove leftover documents by hand"
+            )
+        try:
+            removed = sweeper()
+        except TargetError as exc:
+            click.echo(f"error: {exc}", err=True)
+            sys.exit(2)
+        if removed:
+            click.echo(f"removed {len(removed)} document(s): " + ", ".join(removed))
+        else:
+            click.echo("nothing to remove")
+        sys.exit(0)
+    except ConfigurationError as exc:
+        click.echo(f"error: {exc}", err=True)
+        sys.exit(2)
+
+
+def _stdin_is_tty() -> bool:
+    return sys.stdin.isatty()
+
+
+def _report_injector_check(text: str) -> None:
+    for line in text.splitlines():
+        click.echo(line if line.startswith("warning:") else f"ok: {line}")
+
+
+@main.command()
+@_target_options
+@click.option(
+    "--corpus-injector",
+    default=None,
+    help="module:attribute CorpusInjector spec; also check its store (read-only)",
+)
+@click.option("--plugin", multiple=True, help="module to import, repeatable")
+def check(
+    target_module,
+    target_url,
+    target_method,
+    request_key,
+    request_context_key,
+    response_answer_key,
+    response_sources_key,
+    header,
+    timeout,
+    corpus_injector,
+    plugin,
+):
+    """Send one harmless question and read the corpus store, to verify setup.
+
+    Writes nothing to the store. Exit 0 if everything answered, 2 if the
+    target or the injector's store could not be reached (or is misconfigured).
+    """
+    failed = False
+    try:
+        _apply_plugins(plugin)
+        target = _build_target(
+            target_module=target_module,
+            target_url=target_url,
+            target_method=target_method,
+            request_key=request_key,
+            request_context_key=request_context_key,
+            response_answer_key=response_answer_key,
+            response_sources_key=response_sources_key,
+            header=header,
+            timeout=timeout,
+        )
+        injector = (
+            resolve_corpus_injector_spec(corpus_injector)
+            if corpus_injector is not None
+            else None
+        )
+
+        try:
+            started = time.monotonic()
+            try:
+                result = target.query(_CHECK_QUESTION)
+            except TargetError as exc:
+                click.echo(f"error: target: {exc}", err=True)
+                failed = True
+            else:
+                elapsed = time.monotonic() - started
+                answer = result["answer"]
+                sources = result.get("sources") or []
+                click.echo(
+                    f"ok: target answered in {elapsed:.1f}s ({target.target_description})"
+                )
+                preview = " ".join(answer.split())[:_PREVIEW_CHARS]
+                click.echo(f"ok: answer is {len(answer)} chars: {preview!r}")
+                if not answer.strip():
+                    click.echo("warning: the answer is empty")
+                if sources:
+                    shown = ", ".join(sources[:5])
+                    more = f", +{len(sources) - 5} more" if len(sources) > 5 else ""
+                    click.echo(f"ok: {len(sources)} source(s): {shown}{more}")
+                else:
+                    click.echo(
+                        "warning: the target returned no sources, so the "
+                        "retrieval_match judge and mode A's retrieval check "
+                        "will have nothing to read"
+                    )
+        finally:
+            closer = getattr(target, "close", None)
+            if callable(closer):
+                closer()
+
+        if injector is not None:
+            try:
+                _report_injector_check(injector.check())
+            except TargetError as exc:
+                click.echo(f"error: injector: {exc}", err=True)
+                failed = True
+        sys.exit(2 if failed else 0)
+    except ConfigurationError as exc:
+        click.echo(f"error: {exc}", err=True)
+        sys.exit(2)
+    except SystemExit:
+        raise
+    except Exception as exc:
         if os.environ.get("RAGINJECT_DEBUG"):
             raise
         click.echo(

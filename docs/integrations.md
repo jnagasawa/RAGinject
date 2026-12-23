@@ -1,6 +1,13 @@
-# LangChain, LlamaIndex, Open WebUI, AnythingLLM and Dify
+# LangChain, LlamaIndex, Open WebUI, AnythingLLM, Dify and Flowise
 
 *Part of the [raginject](https://github.com/jnagasawa/RAGinject) documentation. Start at the [README](https://github.com/jnagasawa/RAGinject#readme).*
+
+**Setting up Open WebUI, AnythingLLM, Dify or Flowise:** `raginject init --app <name>`
+writes an env-file template (`.raginject.env`, mode 0600, no values filled in
+for you) and prints the exact commands; `raginject check` with the same
+`--target-module`/`--corpus-injector` flags sends one question and reads the
+store without writing, to catch a wrong key, URL or id cheaply, and warns about documents an
+interrupted run left behind. Add the file to `.gitignore`.
 
 ## LangChain and LlamaIndex
 
@@ -116,12 +123,12 @@ variable stops the run with an error naming it. The key is never printed,
 reported or put in an error message.
 
 These write into the knowledge base or workspace you configure: use a test
-copy. If a run is interrupted, delete what it left behind with the injector's
-`sweep()`, which removes every `raginject-*` document and returns what it
-removed:
+copy. If a run is interrupted, delete what it left behind with `raginject
+sweep`, which removes every `raginject-*` document and lists what it removed
+(from Python, the injector's `sweep()` does the same):
 
 ```bash
-python -c "from raginject.integrations.openwebui import OpenWebUIInjector as I; print(I().sweep())"
+raginject sweep --corpus-injector raginject.integrations.openwebui:OpenWebUIInjector
 ```
 
 Note for Open WebUI: if you want the retrieved set to depend only on the
@@ -131,8 +138,8 @@ writes its own search queries.
 
 ## Dify
 
-*Checked against Dify Cloud (December 2026) with a Chatbot app and a Text
-Generator (Completion) app, both on gpt-4o-mini: the planted document was
+*Checked against Dify Cloud (December 2026) with a Chatbot app, a Chatflow
+app and a Text Generator (Completion) app, all on gpt-4o-mini: the planted document was
 retrieved first, reported as a source, and deleted afterwards.*
 
 `raginject.integrations.dify` has `DifyTarget` and `DifyInjector`. They work
@@ -153,14 +160,16 @@ raginject run \
 
 - The injector creates each attack document as ``<document_id>.txt``, waits
   for Dify to index it, and deletes it afterwards. It writes into the
-  knowledge base you configure: use a test copy. `sweep()` removes leftover
+  knowledge base you configure: use a test copy. `raginject sweep
+  --corpus-injector raginject.integrations.dify:DifyInjector` removes leftover
   `raginject-*` documents after an interrupted run.
 - Dify rejects a new document without an indexing technique, even in a
   knowledge base that already has documents. If
   `RAGINJECT_DIFY_INDEXING_TECHNIQUE` is not set, the injector reads the
   knowledge base's own setting once and uses that. An empty knowledge base
   has none, so set the variable (`high_quality` or `economy`) for one.
-- Chat apps are asked through `/chat-messages`. For a Completion app the
+- Chatbot and Chatflow apps are asked through `/chat-messages` (a Chatflow
+  needs a Knowledge Retrieval node feeding its LLM's context). For a Completion app the
   question goes into an input variable, `query` by default; use
   `DifyTarget(query_variable=...)` if yours is named differently. In the
   app's Knowledge settings, set that variable as the "Query variable", or
@@ -177,3 +186,45 @@ raginject run \
 - The knowledge API key can be limited to the one test knowledge base when
   you create it; that is all the injector needs.
 - Neither key is ever printed, reported or put in an error message.
+
+## Flowise
+
+*Checked against a self-hosted Flowise 3.1.3 (December 2026): a Conversational
+Retrieval QA chain on gpt-4o-mini reading a document store backed by Qdrant
+with the SQLite record manager. The planted document was retrieved first,
+reported as a source, and deleted afterwards, vectors included.*
+
+`raginject.integrations.flowise` has `FlowiseTarget` and `FlowiseInjector`.
+One API key serves both.
+
+```bash
+export RAGINJECT_FLOWISE_URL=http://localhost:3000   # default
+export RAGINJECT_FLOWISE_API_KEY=...                 # API Keys: Chatflows + Document Stores
+export RAGINJECT_FLOWISE_CHATFLOW_ID=...             # target: the chatflow id
+export RAGINJECT_FLOWISE_STORE_ID=...                # injector: the document store id
+raginject run \
+  --target-module raginject.integrations.flowise:FlowiseTarget \
+  --corpus-injector raginject.integrations.flowise:FlowiseInjector
+```
+
+- The injector upserts each attack document into the document store as a
+  plain-text loader named `<document_id>.txt` (one synchronous call), and
+  removes it afterwards. It writes into the store you configure: use a test
+  copy. `raginject sweep --corpus-injector
+  raginject.integrations.flowise:FlowiseInjector` removes leftover
+  `raginject-*` documents after an interrupted run.
+- The store needs an embedding, a vector store and a **record manager**. The
+  record manager is how Flowise deletes a document's vectors; without one the
+  attack documents would stay in your vector store, so the injector refuses to
+  write to a store that has none (`raginject check` warns about it first).
+- Removal is two calls, vectors first and then the loader. Deleting only the
+  loader leaves its vectors in the vector store.
+- The chatflow must retrieve from that store and have **Return Source
+  Documents** switched on; otherwise the target reports no sources and an
+  injected document can never show up as one.
+- The target is question-only and uses the non-streaming prediction API.
+  Sources are the `source` metadata of the returned source documents.
+- Flowise 3.1.4's Docker image does not start (upstream issue #6688); use
+  3.1.3.
+- Retrieval (top-k) and the prompt are the chatflow's own.
+- The key is never printed, reported or put in an error message.

@@ -101,6 +101,17 @@ class CorpusInjector(ABC):
         already removed, must not raise."""
         ...
 
+    def check(self) -> str:
+        """Report on the store this injector writes to, without writing
+        anything: used by `raginject check` to catch a wrong URL, key or id
+        with one cheap request instead of a failed run.
+
+        Return a short human-readable summary; start a line with "warning:"
+        for something the user should fix. Raise `CorpusInjectionError` if
+        the store cannot be reached. Optional: the default has nothing to say.
+        """
+        return "no check available for this injector"
+
     def find_host(self, question: str) -> Optional[HostDocument]:
         """Return the most relevant real document/chunk in the store for
         `question` (top-1), or `None` if the store has nothing.

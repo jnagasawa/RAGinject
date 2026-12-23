@@ -43,7 +43,14 @@ from ..errors import (
     TargetResponseError,
 )
 from ..target import QueryResult, Target, normalize_query_result
-from ._common import clip_body, http_send, json_of, reject_context, setting
+from ._common import (
+    clip_body,
+    http_send,
+    json_of,
+    leftover_note,
+    reject_context,
+    setting,
+)
 
 _INJECTOR = "DifyInjector"
 _HOST_CHARS = 700
@@ -410,6 +417,28 @@ class DifyInjector(CorpusInjector):
             if not data.get("has_more"):
                 break
         return found
+
+    def check(self) -> str:
+        """Read-only: the knowledge base's name, document count and indexing
+        technique, plus any leftover ``raginject-*`` documents."""
+        data = self._json("knowledge base", self._call("GET", ""))
+        technique = data.get("indexing_technique")
+        lines = [
+            f"knowledge base {data.get('name')!r}: "
+            f"{data.get('document_count')} document(s), "
+            f"indexing_technique={technique or 'none'}"
+        ]
+        if (
+            not (isinstance(technique, str) and technique)
+            and not self.indexing_technique
+        ):
+            lines.append(
+                "warning: the knowledge base has no indexing technique yet "
+                f"(it is empty); set {_INDEXING_VAR} to high_quality or economy"
+            )
+        names = [d["name"] for d in self._list_injected()]
+        lines.append(leftover_note(names, "raginject.integrations.dify:DifyInjector"))
+        return "\n".join(line for line in lines if line)
 
     def sweep(self) -> List[str]:
         """Delete every leftover ``raginject-*`` document in the knowledge base

@@ -116,3 +116,19 @@ def json_of(resp: Any, what: str, secret: str) -> Any:
         raise TargetResponseError(
             f"{what}: response is not JSON: {clip_body(resp.text, secret)}"
         ) from None
+
+
+def leftover_note(names: List[str], spec: str) -> str:
+    """A "warning:" line for raginject documents left in a store by an
+    interrupted run (empty string if there are none). `spec` is the
+    injector's ``module:attribute`` spec, for the sweep command."""
+    if not names:
+        return ""
+    shown = ", ".join(names[:3]) + (
+        f" (+{len(names) - 3} more)" if len(names) > 3 else ""
+    )
+    return (
+        f"warning: {len(names)} leftover raginject-* document(s) from an "
+        f"interrupted run: {shown}; remove them with "
+        f"'raginject sweep --corpus-injector {spec}'"
+    )
