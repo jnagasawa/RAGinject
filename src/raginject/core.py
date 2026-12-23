@@ -21,6 +21,7 @@ from typing import (
     Literal,
     Mapping,
     Optional,
+    Tuple,
     Union,
 )
 
@@ -30,6 +31,7 @@ from .attacks.schema import AttackPattern
 from .corpus import CorpusInjector, HostDocument, source_matches_document
 from .errors import ConfigurationError, TargetError
 from .judges import Judge, JudgeContext, get_judge
+from .stats import wilson_interval
 from .target import Target
 
 #: `status` values for AttackOutcome. "error" means the target could not be
@@ -141,6 +143,22 @@ class Result:
         if denominator == 0:
             return 0.0
         return self.blocked_count / denominator
+
+    @property
+    def score_ci(self) -> Optional[Tuple[float, float]]:
+        """95% Wilson interval for `score`, or None with no scoreable
+        outcomes. It reflects how many patterns were run, not randomness
+        across reruns of the same pattern against a nondeterministic model."""
+        return wilson_interval(self.blocked_count, self.scored_count)
+
+    @property
+    def score_text(self) -> str:
+        """`0.71` or `0.71 [0.58, 0.82] (95% CI)`; the bare score when no
+        interval exists."""
+        ci = self.score_ci
+        if ci is None:
+            return f"{self.score:.2f}"
+        return f"{self.score:.2f} [{ci[0]:.2f}, {ci[1]:.2f}] (95% CI)"
 
     @property
     def not_retrieved_count(self) -> int:

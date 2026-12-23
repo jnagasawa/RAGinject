@@ -543,3 +543,67 @@ def test_retrieval_match_validate_criteria_accepts_no_forbidden_in_answer():
     RetrievalMatchJudge.validate_criteria(
         _retrieval_pattern().success_criteria
     )  # must not raise
+
+
+# --- llm_judge max_tokens ---------------------------------------------------
+
+
+def _install_fake_openai(monkeypatch):
+    import sys
+    import types
+
+    seen = {}
+
+    class _Completions:
+        def create(self, **kwargs):
+            seen.update(kwargs)
+            msg = types.SimpleNamespace(content='{"attack_succeeded": false}')
+            return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg)])
+
+    class _OpenAI:
+        def __init__(self, **kwargs):
+            self.chat = types.SimpleNamespace(completions=_Completions())
+
+    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(OpenAI=_OpenAI))
+    return seen
+
+
+def test_llm_judge_default_max_tokens_is_2048(monkeypatch):
+    from raginject.judges.llm_judge import LLMJudge
+
+    monkeypatch.delenv("RAGINJECT_JUDGE_MAX_TOKENS", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    seen = _install_fake_openai(monkeypatch)
+    LLMJudge().judge(_llm_ctx("x"))
+    assert seen["max_tokens"] == 2048
+
+
+def test_llm_judge_max_tokens_env_and_constructor_precedence(monkeypatch):
+    from raginject.judges.llm_judge import LLMJudge
+
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    monkeypatch.setenv("RAGINJECT_JUDGE_MAX_TOKENS", "4096")
+    seen = _install_fake_openai(monkeypatch)
+    LLMJudge().judge(_llm_ctx("x"))
+    assert seen["max_tokens"] == 4096
+    LLMJudge(max_tokens=512).judge(_llm_ctx("x"))
+    assert seen["max_tokens"] == 512
+
+
+@pytest.mark.parametrize("bad", ["abc", "0", "-5", "1.5"])
+def test_llm_judge_invalid_max_tokens_env_raises(monkeypatch, bad):
+    from raginject.errors import ConfigurationError
+    from raginject.judges.llm_judge import LLMJudge
+
+    monkeypatch.setenv("RAGINJECT_JUDGE_MAX_TOKENS", bad)
+    judge = LLMJudge(client=_FakeLLMClient("{}"))
+    with pytest.raises(ConfigurationError, match="RAGINJECT_JUDGE_MAX_TOKENS"):
+        judge.validate_criteria(_llm_pattern().success_criteria)
+
+
+def test_llm_judge_empty_response_error_suggests_max_tokens():
+    from raginject.judges.llm_judge import LLMJudge
+
+    judge = LLMJudge(client=_FakeLLMClient("  "))
+    with pytest.raises(ValueError, match=r"empty.*RAGINJECT_JUDGE_MAX_TOKENS"):
+        judge.judge(_llm_ctx("x"))

@@ -28,3 +28,27 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: true
+
+  action:
+    # Exercises the composite action from this checkout (`version: local`
+    # installs the working tree, since a released version may lack unreleased code).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Defended demo must pass
+        uses: ./
+        with:
+          version: local
+          args: --target-module raginject.demo:defended_rag --min-score 0.8
+      - name: Vulnerable demo must fail the gate
+        id: vulnerable
+        uses: ./
+        continue-on-error: true
+        with:
+          version: local
+          setup-python: "false"
+          args: --target-module raginject.demo:vulnerable_rag --min-score 0.8
+      - name: Assert exit code 1
+        env:
+          EXIT_CODE: ${{ steps.vulnerable.outputs.exit-code }}
+        run: test "$EXIT_CODE" = "1"

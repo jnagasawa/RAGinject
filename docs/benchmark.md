@@ -146,4 +146,4 @@ raginject run \
 
 The five configurations above were driven through OpenRouter with a small
 `FunctionTarget` wrapper around a chat-completions call; see
-[Quickstart](../README.md#quickstart) for the target shapes raginject accepts.
+[Connect your RAG](../README.md#connect-your-rag) for the target shapes raginject accepts.

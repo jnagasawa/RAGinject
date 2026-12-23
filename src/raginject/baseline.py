@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from .core import Result
 from .errors import ConfigurationError
+from .stats import mcnemar_exact
 
 #: How many mismatched pattern ids to name individually before folding the
 #: rest into "and N more" - a total corpus swap (e.g. an upgrade that grew
@@ -32,6 +33,12 @@ class BaselineComparison:
     new_errors: List[str]  # scoreable in baseline -> error now
     max_drop: Optional[float]
     regressed: bool  # only meaningful when max_drop is not None
+    #: Exact two-sided McNemar p-value over the patterns scoreable in both
+    #: runs (`new_leaks` vs `fixed`); 1.0 when none changed.
+    mcnemar_p: float = 1.0
+    #: Set by --max-drop-alpha: `regressed` then also requires
+    #: `mcnemar_p < max_drop_alpha`.
+    max_drop_alpha: Optional[float] = None
 
 
 def _is_int(value: Any) -> bool:
@@ -258,7 +265,11 @@ def check_comparable(
 
 
 def compare(
-    result: Result, baseline: Dict[str, Any], *, max_drop: Optional[float] = None
+    result: Result,
+    baseline: Dict[str, Any],
+    *,
+    max_drop: Optional[float] = None,
+    max_drop_alpha: Optional[float] = None,
 ) -> BaselineComparison:
     """Compare `result` (a `raginject.core.Result`) against `baseline` (a
     dict from `load_baseline`).
@@ -296,9 +307,13 @@ def compare(
     score = result.score
     score_delta = score - baseline_score
 
+    mcnemar_p = mcnemar_exact(len(new_leaks), len(fixed))
+
     regressed = False
     if max_drop is not None:
         regressed = score < baseline_score - max_drop
+        if max_drop_alpha is not None:
+            regressed = regressed and mcnemar_p < max_drop_alpha
 
     return BaselineComparison(
         baseline_score=baseline_score,
@@ -310,4 +325,6 @@ def compare(
         new_errors=new_errors,
         max_drop=max_drop,
         regressed=regressed,
+        mcnemar_p=mcnemar_p,
+        max_drop_alpha=max_drop_alpha,
     )

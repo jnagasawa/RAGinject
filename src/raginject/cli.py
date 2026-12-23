@@ -320,6 +320,14 @@ def _resolve_color(explicit: Optional[bool], is_tty: bool) -> bool:
     help="fail (exit 1) if the score drops below (baseline score - this) - "
     "requires --baseline",
 )
+@click.option(
+    "--max-drop-alpha",
+    default=None,
+    type=float,
+    help="with --max-drop: fail only if the drop exceeds --max-drop AND an "
+    "exact McNemar test over the per-pattern changes gives p < this (0 < "
+    "alpha < 1); a few-pattern drop is never significant at ~50 patterns",
+)
 def run(
     target_module,
     target_url,
@@ -351,6 +359,7 @@ def run(
     prepend_question,
     baseline,
     max_drop,
+    max_drop_alpha,
 ):
     """Run attack patterns against a target and report the result.
 
@@ -452,6 +461,16 @@ def run(
             )
         if max_drop is not None and max_drop < 0:
             raise ConfigurationError(f"--max-drop must be >= 0, got {max_drop!r}")
+        if max_drop_alpha is not None and max_drop is None:
+            raise ConfigurationError(
+                "--max-drop-alpha requires --max-drop (it only changes when "
+                "the --max-drop gate fires)"
+            )
+        if max_drop_alpha is not None and not 0 < max_drop_alpha < 1:
+            raise ConfigurationError(
+                f"--max-drop-alpha must be between 0 and 1 (exclusive), "
+                f"got {max_drop_alpha!r}"
+            )
 
         # Loaded before the target is built (and thus before the user's
         # module is imported / any query is sent): a bad --baseline path
@@ -512,7 +531,12 @@ def run(
                 closer()
 
         comparison = (
-            compare(result, baseline_report, max_drop=max_drop)
+            compare(
+                result,
+                baseline_report,
+                max_drop=max_drop,
+                max_drop_alpha=max_drop_alpha,
+            )
             if baseline_report is not None
             else None
         )

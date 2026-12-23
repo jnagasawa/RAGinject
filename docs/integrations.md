@@ -1,0 +1,130 @@
+# LangChain, LlamaIndex, Open WebUI and AnythingLLM
+
+*Part of the [raginject](https://github.com/jnagasawa/RAGinject) documentation. Start at the [README](https://github.com/jnagasawa/RAGinject#readme).*
+
+## LangChain and LlamaIndex
+
+If your pipeline is built with LangChain or LlamaIndex you do not have to write
+a `CorpusInjector` yourself. `raginject.integrations` ships an injector and a
+target for each, both using [mode A](https://github.com/jnagasawa/RAGinject/blob/main/docs/corpus-injection.md): raginject
+writes the attack document into your real vector store or index, and your
+unchanged chain or query engine retrieves it. The adapters are duck typed and
+import neither framework, so installing raginject adds no dependencies.
+
+**LangChain.** Wrap your `VectorStore` and your chain:
+
+```python
+from raginject import Runner
+from raginject.integrations.langchain import (
+    LangChainTarget,
+    LangChainVectorStoreInjector,
+)
+
+injector = LangChainVectorStoreInjector(vectorstore)
+target = LangChainTarget(chain, input_key="input")
+
+runner = Runner(target, corpus_injector=injector)
+runner.load_patterns()
+result = runner.run()
+```
+
+`chain` is anything with `.invoke`. A chain built with `create_retrieval_chain`
+takes and returns dicts, so pass `input_key="input"`; it returns `answer` and
+`context` (the retrieved Documents), which are the default `answer_key` and
+`sources_key`. A chain that returns a plain string or a message works too, but
+returns no sources, so raginject cannot verify retrieval.
+
+**LlamaIndex.** Wrap your index, and pass a function that builds the query
+engine:
+
+```python
+from raginject import Runner
+from raginject.integrations.llamaindex import LlamaIndexInjector, LlamaIndexTarget
+
+injector = LlamaIndexInjector(index)
+target = LlamaIndexTarget(lambda: index.as_query_engine())
+
+runner = Runner(target, corpus_injector=injector)
+runner.load_patterns()
+result = runner.run()
+```
+
+Pass the function, not an engine you built earlier: `index.as_query_engine()`
+snapshots the index's node ids when it is built, so an engine created before
+injection never retrieves the attack document. `LlamaIndexInjector` needs
+`llama-index-core` installed (you already have it).
+
+**CLI.** Put the two objects in a module and point `raginject run` at them:
+
+```python
+# rag_eval.py
+from raginject.integrations.langchain import (
+    LangChainTarget,
+    LangChainVectorStoreInjector,
+)
+
+from myapp.rag import chain, vectorstore
+
+target = LangChainTarget(chain, input_key="input")
+injector = LangChainVectorStoreInjector(vectorstore)
+```
+
+```bash
+raginject run --target-module rag_eval:target --corpus-injector rag_eval:injector
+```
+
+These write into the store or index you give them, and delete each document
+afterwards. Point them at a test or staging store: using a production one is
+your call, and a crash mid-run can leave attack documents behind (they are
+named `raginject-<pattern id>`). Runnable offline examples, with fake
+embeddings and models, are in
+[`examples/example_langchain.py`](https://github.com/jnagasawa/RAGinject/blob/main/examples/example_langchain.py) and
+[`examples/example_llamaindex.py`](https://github.com/jnagasawa/RAGinject/blob/main/examples/example_llamaindex.py).
+
+## Off-the-shelf apps (Open WebUI, AnythingLLM)
+
+If you run Open WebUI or AnythingLLM you can test it with no code, in
+[mode A](https://github.com/jnagasawa/RAGinject/blob/main/docs/corpus-injection.md): raginject uploads each attack document into
+your knowledge base or workspace, asks the question through the app's own chat
+API, and deletes the document again. Retrieval and the prompt are the app's own.
+Tested against Open WebUI 0.14.0 and AnythingLLM v1.18.0.
+
+```bash
+# Open WebUI
+export RAGINJECT_OPENWEBUI_URL=http://127.0.0.1:3000   # default
+export RAGINJECT_OPENWEBUI_API_KEY=...                  # API key or JWT
+export RAGINJECT_OPENWEBUI_KNOWLEDGE_ID=...
+export RAGINJECT_OPENWEBUI_MODEL=...                    # generator model id
+raginject run \
+  --target-module raginject.integrations.openwebui:OpenWebUITarget \
+  --corpus-injector raginject.integrations.openwebui:OpenWebUIInjector
+
+# AnythingLLM
+export RAGINJECT_ANYTHINGLLM_URL=http://127.0.0.1:3001  # default
+export RAGINJECT_ANYTHINGLLM_API_KEY=...                # developer API key
+export RAGINJECT_ANYTHINGLLM_WORKSPACE=...              # workspace slug
+raginject run \
+  --target-module raginject.integrations.anythingllm:AnythingLLMTarget \
+  --corpus-injector raginject.integrations.anythingllm:AnythingLLMInjector
+```
+
+From Python, the same classes take the settings as constructor arguments
+(`OpenWebUITarget(url=..., api_key=..., knowledge_id=..., model=...,
+max_tokens=None)`; `AnythingLLMTarget(url=..., api_key=..., workspace=...)`),
+and an argument overrides its environment variable. A missing required
+variable stops the run with an error naming it. The key is never printed,
+reported or put in an error message.
+
+These write into the knowledge base or workspace you configure: use a test
+copy. If a run is interrupted, delete what it left behind with the injector's
+`sweep()`, which removes every `raginject-*` document and returns what it
+removed:
+
+```bash
+python -c "from raginject.integrations.openwebui import OpenWebUIInjector as I; print(I().sweep())"
+```
+
+Note for Open WebUI: if you want the retrieved set to depend only on the
+user's question, turn off retrieval query generation
+(`ENABLE_RETRIEVAL_QUERY_GENERATION=False`); otherwise the generator model
+writes its own search queries.

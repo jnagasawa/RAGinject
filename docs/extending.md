@@ -26,6 +26,11 @@ raginject run --target-module myapp.rag:my_rag --verify-leaks llm_judge \
   --judge-base-url https://openrouter.ai/api/v1 --judge-model openai/gpt-4o-mini
 ```
 
+The judge's response is capped at 2048 tokens by default. Reasoning models
+(e.g. `gpt-oss-20b`) spend that budget on reasoning before answering; if the
+judge errors with an empty response, raise it with `RAGINJECT_JUDGE_MAX_TOKENS`
+(or the `max_tokens` argument of `LLMJudge`).
+
 A pattern's `success_criteria.rubric` is optional extra guidance for the
 judge; omit it and a built-in default rubric is used, so the default
 52-pattern corpus (which ships with `keyword_match` criteria only) works
@@ -125,8 +130,7 @@ raginject run --target-url https://my-api.example.com/ask \
 ## LangChain and LlamaIndex integrations
 
 Both live in `raginject.integrations` and are duck typed: they import neither
-framework at module load. They are mode A only (see "Corpus injection" in the
-README) and write into the store you give them.
+framework at module load. They are mode A only (see [Corpus injection](https://github.com/jnagasawa/RAGinject/blob/main/docs/corpus-injection.md)) and write into the store you give them.
 
 **`LangChainVectorStoreInjector(vectorstore)`**
 

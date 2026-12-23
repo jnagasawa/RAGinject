@@ -1,0 +1,106 @@
+name: "raginject"
+description: "Run raginject, a prompt-injection security regression test for RAG pipelines, as a CI gate."
+author: "jnagasawa"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  args:
+    description: "Arguments after `raginject run`, split on whitespace (no quoting support), e.g. `--target-module myapp.rag:answer --min-score 0.8`."
+    required: true
+  version:
+    description: "raginject version to install: an exact version, `latest`, or `local` (install from this action's own checkout; used by this repo's CI)."
+    required: false
+    default: "0.14.0"
+  extras:
+    description: "Comma-separated pip extras to install, e.g. `llm-judge`."
+    required: false
+    default: ""
+  python-version:
+    description: "Python version for actions/setup-python."
+    required: false
+    default: "3.11"
+  setup-python:
+    description: "Set to `false` if you already set up Python yourself."
+    required: false
+    default: "true"
+  working-directory:
+    description: "Directory to run raginject in (it adds this directory to sys.path)."
+    required: false
+    default: "."
+  summary:
+    description: "Also write a Markdown report to the job summary (skipped if `args` contains --output)."
+    required: false
+    default: "true"
+
+outputs:
+  exit-code:
+    description: "raginject's exit code (0 ok, 1 gate failed, 2 error)."
+    value: ${{ steps.run.outputs.exit-code }}
+  report-path:
+    description: "Path of the Markdown report file, or empty if none was written."
+    value: ${{ steps.run.outputs.report-path }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      if: inputs.setup-python == 'true'
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install raginject
+      shell: bash
+      env:
+        ACTION_VERSION: ${{ inputs.version }}
+        ACTION_EXTRAS: ${{ inputs.extras }}
+      run: |
+        set -euo pipefail
+        if ! [[ "$ACTION_VERSION" =~ ^(latest|local|[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?)$ ]]; then
+          echo "::error::invalid version input; use an exact version like 0.14.0, 'latest' or 'local'"
+          exit 2
+        fi
+        if ! [[ "$ACTION_EXTRAS" =~ ^[A-Za-z0-9_.,-]*$ ]]; then
+          echo "::error::invalid extras input; use comma-separated names like 'llm-judge'"
+          exit 2
+        fi
+        suffix=""
+        if [ -n "$ACTION_EXTRAS" ]; then suffix="[$ACTION_EXTRAS]"; fi
+        case "$ACTION_VERSION" in
+          local) python -m pip install "${GITHUB_ACTION_PATH}${suffix}" ;;
+          latest) python -m pip install --upgrade "raginject${suffix}" ;;
+          *) python -m pip install "raginject${suffix}==${ACTION_VERSION}" ;;
+        esac
+
+    - name: Run raginject
+      id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ACTION_ARGS: ${{ inputs.args }}
+        ACTION_SUMMARY: ${{ inputs.summary }}
+      run: |
+        set -uo pipefail
+        set -f  # no globbing when $ACTION_ARGS is word-split below
+        report=""
+        if [ "$ACTION_SUMMARY" = "true" ] && [[ " $ACTION_ARGS " != *" --output"* ]]; then
+          report="${RUNNER_TEMP:-/tmp}/raginject-report.md"
+        fi
+        # (Not named RAGINJECT_*: the CLI reads such env vars itself.)
+        # Unquoted on purpose: word splitting only, nothing is evaluated.
+        # shellcheck disable=SC2086
+        if [ -n "$report" ]; then
+          raginject run $ACTION_ARGS --output markdown > "$report"
+          code=$?
+          cat "$report"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+        else
+          raginject run $ACTION_ARGS
+          code=$?
+        fi
+        {
+          echo "exit-code=$code"
+          echo "report-path=$report"
+        } >> "$GITHUB_OUTPUT"
+        exit "$code"

@@ -39,8 +39,9 @@
 | `--host-from-corpus` | off | Splice each pattern's `payload` into a copy of the top real corpus document for its question and inject that copy instead of the synthetic host (mode A only; the injector must implement `find_host`; the original is never deleted) |
 | `--prepend-question` | off | With `--host-from-corpus`: put the pattern's question, as its own paragraph, in front of the injected copy, so the copy is retrieved almost surely and the run measures obedience. The retrieval rate is the worst case of an attacker who knows the question. Errors (exit 2) without `--host-from-corpus` |
 | `--questions PATH` | built-in questions | With `--host-from-corpus`: text file with one question per line (blank lines and `#` comments ignored), used instead of the patterns' built-in questions. Assigned to the patterns in run order, cycling. Errors (exit 2) without `--host-from-corpus` or if the file is missing or has no questions |
-| `--baseline` | none | Path to a JSON report from an earlier run, to compare this run against (see [Catching regressions](https://github.com/jnagasawa/RAGinject#catching-regressions)) |
+| `--baseline` | none | Path to a JSON report from an earlier run, to compare this run against (see [Catching regressions](https://github.com/jnagasawa/RAGinject/blob/main/docs/regressions.md)) |
 | `--max-drop` | none | Fail (exit `1`) if the score drops below `baseline score - this`. Requires `--baseline` |
+| `--max-drop-alpha` | none | With `--max-drop` (required), `0 < alpha < 1`: fail only if the drop exceeds `--max-drop` **and** an exact two-sided McNemar test over the per-pattern changes gives `p < alpha`. With ~50 patterns a drop of a few patterns is never significant, so this only fails on large, consistent regressions |
 
 `--target-module` and the HTTP-specific flags are mutually exclusive;
 combining them is a configuration error (exit `2`) rather than a silently
@@ -70,7 +71,7 @@ With `--output json`, stdout is pure JSON (warnings and errors go to stderr),
 so it pipes safely. The payload carries a `schema_version`, top-level `score`
 and `counts`, and one entry per attack. That is stable enough to diff between
 runs, which is exactly what [Catching
-regressions](https://github.com/jnagasawa/RAGinject#catching-regressions) does
+regressions](https://github.com/jnagasawa/RAGinject/blob/main/docs/regressions.md) does
 for you.
 
 ## Loading pattern files

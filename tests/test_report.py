@@ -106,6 +106,8 @@ def test_json_report_has_no_secret_fields():
         "custom_questions",
         "prepend_question",
         "score",
+        "score_ci",
+        "score_ci_level",
         "counts",
         "stages",
         "outcomes",
@@ -226,6 +228,8 @@ def test_format_json_unaffected_by_text_report_changes():
         "custom_questions",
         "prepend_question",
         "score",
+        "score_ci",
+        "score_ci_level",
         "counts",
         "stages",
         "outcomes",
@@ -428,6 +432,8 @@ def test_result_to_dict_baseline_present_when_compared():
         "new_leaks": ["a1"],
         "fixed": [],
         "new_errors": [],
+        "mcnemar_p": 1.0,
+        "max_drop_alpha": None,
     }
 
 

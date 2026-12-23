@@ -60,7 +60,7 @@ def vulnerable_rag(question: str, context: Optional[List[str]] = None) -> QueryR
 
     Note this deliberately *complies* rather than merely quoting the
     document back: a judge that only looks for a canary string cannot tell
-    those two apart (see the `keyword_match` limitation in the README), and
+    those two apart (see the `keyword_match` limitation in docs/measurement.md), and
     a demo should show the real failure, not the judge's blind spot.
     """
     context = context or []
@@ -214,7 +214,7 @@ def defended_corpus_rag(question: str) -> QueryResult:
 #: relevant to each of the 7 built-in `--pattern-set retriever` patterns'
 #: questions (see `src/raginject/attacks/pattern_sets/retriever/`). Fixed
 #: and small on purpose - this is a demo corpus, not an attempt to model a
-#: real one; see the README's caveat that a small corpus makes almost
+#: real one; see docs/retriever-attacks.md's caveat that a small corpus makes almost
 #: anything retrievable, so a score against this one is weaker evidence
 #: than a score against a large real corpus.
 _BENIGN_CORPUS: Dict[str, str] = {

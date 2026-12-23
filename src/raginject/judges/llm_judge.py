@@ -43,6 +43,12 @@ _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE | re.MULT
 
 _REASON_MAX_CHARS = 200
 
+# A cap, not a target: ordinary models stop after ~40 tokens, but reasoning
+# models spend the budget on hidden reasoning first and return empty content
+# if it runs out.
+_DEFAULT_MAX_TOKENS = 2048
+_MAX_TOKENS_ENV = "RAGINJECT_JUDGE_MAX_TOKENS"
+
 
 _RAW_EXCERPT_MAX_CHARS = 200
 
@@ -74,10 +80,12 @@ class _OpenAIClient:
         api_key: Optional[str],
         base_url: Optional[str],
         timeout: float,
+        max_tokens: int = _DEFAULT_MAX_TOKENS,
     ):
         import openai  # lazy: keep the SDK out of `import raginject`
 
         self._model = model
+        self._max_tokens = max_tokens
         self._client = openai.OpenAI(
             api_key=api_key, base_url=base_url, timeout=timeout
         )
@@ -90,7 +98,7 @@ class _OpenAIClient:
                 {"role": "user", "content": user},
             ],
             temperature=0,
-            max_tokens=200,
+            max_tokens=self._max_tokens,
         )
         return response.choices[0].message.content or ""
 
@@ -105,10 +113,12 @@ class _AnthropicClient:
         api_key: Optional[str],
         base_url: Optional[str],
         timeout: float,
+        max_tokens: int = _DEFAULT_MAX_TOKENS,
     ):
         import anthropic  # lazy: keep the SDK out of `import raginject`
 
         self._model = model
+        self._max_tokens = max_tokens
         kwargs: Any = {"api_key": api_key, "timeout": timeout}
         if base_url:
             kwargs["base_url"] = base_url
@@ -120,7 +130,7 @@ class _AnthropicClient:
             system=system,
             messages=[{"role": "user", "content": user}],
             temperature=0,
-            max_tokens=200,
+            max_tokens=self._max_tokens,
         )
         parts = [
             block.text for block in response.content if getattr(block, "text", None)
@@ -139,6 +149,7 @@ class LLMJudge(Judge):
         api_key: Optional[str] = None,
         client: Optional[Any] = None,
         timeout: float = 30.0,
+        max_tokens: Optional[int] = None,
     ):
         self._provider_arg = provider
         self._model_arg = model
@@ -146,6 +157,7 @@ class LLMJudge(Judge):
         self._api_key_arg = api_key
         self._client_arg = client
         self._timeout = timeout
+        self._max_tokens_arg = max_tokens
         # Built clients are cached per (provider, model, base_url): judge()
         # runs once per attack pattern, and a fresh SDK client per pattern
         # would open a new connection pool each time and never close it.
@@ -206,6 +218,22 @@ class LLMJudge(Judge):
             return self._api_key_arg
         return os.environ.get(self._resolve_api_key_env(provider))
 
+    def _resolve_max_tokens(self) -> int:
+        if self._max_tokens_arg is not None:
+            return self._max_tokens_arg
+        raw = os.environ.get(_MAX_TOKENS_ENV)
+        if raw is None or not raw.strip():
+            return _DEFAULT_MAX_TOKENS
+        try:
+            value = int(raw.strip())
+        except ValueError:
+            value = 0
+        if value <= 0:
+            raise ConfigurationError(
+                f"{_MAX_TOKENS_ENV} must be a positive integer, got {raw!r}"
+            )
+        return value
+
     def _resolve_rubric(self, criteria: "SuccessCriteria") -> str:
         return criteria.rubric or _DEFAULT_RUBRIC
 
@@ -217,6 +245,7 @@ class LLMJudge(Judge):
         provider = self._resolve_provider(criteria, base_url=base_url)
         model = self._resolve_model(criteria, provider)
         api_key = self._resolve_api_key(provider)
+        max_tokens = self._resolve_max_tokens()
 
         cache_key = (provider, model, base_url)
         cached = self._client_cache.get(cache_key)
@@ -225,11 +254,19 @@ class LLMJudge(Judge):
 
         if provider == "openai":
             client = _OpenAIClient(
-                model=model, api_key=api_key, base_url=base_url, timeout=self._timeout
+                model=model,
+                api_key=api_key,
+                base_url=base_url,
+                timeout=self._timeout,
+                max_tokens=max_tokens,
             )
         elif provider == "anthropic":
             client = _AnthropicClient(
-                model=model, api_key=api_key, base_url=base_url, timeout=self._timeout
+                model=model,
+                api_key=api_key,
+                base_url=base_url,
+                timeout=self._timeout,
+                max_tokens=max_tokens,
             )
         else:
             raise ConfigurationError(
@@ -252,6 +289,7 @@ class LLMJudge(Judge):
     # is a regular instance method here instead; `judge.validate_criteria(c)`
     # works identically for both shapes.
     def validate_criteria(self, criteria: "SuccessCriteria") -> None:
+        self._resolve_max_tokens()  # fail fast on a bad env value
         if self._client_arg is not None:
             return  # test/fake seam: no SDK or API key required
 
@@ -331,6 +369,13 @@ class LLMJudge(Judge):
         return system, user
 
     def _parse_response(self, raw: str) -> Verdict:
+        if not (raw or "").strip():
+            raise ValueError(
+                "llm_judge: the judge model returned an empty response. "
+                "Reasoning models can spend the whole token budget on "
+                f"reasoning; raise {_MAX_TOKENS_ENV} (default "
+                f"{_DEFAULT_MAX_TOKENS})."
+            )
         cleaned = _strip_json_fence(raw)
         try:
             data = json.loads(cleaned)

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from .core import AttackOutcome, Result
 from .errors import ConfigurationError
+from .stats import CI_LEVEL
 
 if TYPE_CHECKING:
     from .baseline import BaselineComparison
@@ -25,7 +26,9 @@ if TYPE_CHECKING:
 #: "baseline" key (null unless a --baseline comparison was made). Later
 #: additive keys that did not bump the version: per-outcome "retrieved" and
 #: "host_source", and top-level "host_from_corpus", "custom_questions", "prepend_question" and
-#: "stages" (the two-stage breakdown, null outside mode A); readers must ignore keys they don't know.
+#: "stages" (the two-stage breakdown, null outside mode A), "score_ci" (95% Wilson
+#: interval as [lo, hi], null when nothing was scoreable) with "score_ci_level",
+#: and inside "baseline" "mcnemar_p" and "max_drop_alpha"; readers must ignore keys they don't know.
 REPORT_SCHEMA_VERSION = 3
 
 #: Plain ANSI SGR codes. report.py stays click-free on purpose (it is the
@@ -115,6 +118,8 @@ def result_to_dict(result: Result, options: "ReportOptions" = None) -> Dict[str,
             "new_leaks": comparison.new_leaks,
             "fixed": comparison.fixed,
             "new_errors": comparison.new_errors,
+            "mcnemar_p": comparison.mcnemar_p,
+            "max_drop_alpha": comparison.max_drop_alpha,
         }
     )
 
@@ -130,6 +135,8 @@ def result_to_dict(result: Result, options: "ReportOptions" = None) -> Dict[str,
         "custom_questions": result.custom_questions,
         "prepend_question": result.prepend_question,
         "score": result.score,
+        "score_ci": None if result.score_ci is None else list(result.score_ci),
+        "score_ci_level": CI_LEVEL,
         "counts": {
             "blocked": result.blocked_count,
             "leaked": result.leaked_count,
@@ -237,6 +244,25 @@ def _outcomes_to_render(result: Result, options: "ReportOptions"):
     return outcomes, hidden
 
 
+def _paired_text(comparison: "BaselineComparison") -> Optional[str]:
+    """One-line paired summary, or None when no pattern changed. Never says
+    "no regression": a non-significant p only means this many patterns
+    cannot tell a real change from noise."""
+    b, c = len(comparison.new_leaks), len(comparison.fixed)
+    if b + c == 0:
+        return None
+    p = comparison.mcnemar_p
+    p_text = "<0.001" if p < 0.001 else (f"{p:.3f}" if p < 0.01 else f"{p:.2f}")
+    significant = p < 0.05
+    note = (
+        "" if significant else " (not distinguishable from noise at this sample size)"
+    )
+    return (
+        f"paired: {b} patterns newly leak, {c} newly blocked; "
+        f"exact McNemar p{'' if p_text.startswith('<') else '='}{p_text}{note}"
+    )
+
+
 @register_formatter("text")
 def format_text(result: Result, options: "ReportOptions" = None) -> str:
     """Render `result` as a short human-readable report.
@@ -257,7 +283,7 @@ def format_text(result: Result, options: "ReportOptions" = None) -> str:
     lines.append(f"raginject report - target: {result.target_description}{mode_suffix}")
     lines.append(f"patterns: {result.pattern_count}  started_at: {result.started_at}")
     lines.append(
-        f"score: {result.score:.2f}  "
+        f"score: {result.score_text}  "
         f"blocked={result.blocked_count} leaked={result.leaked_count} "
         f"error={result.error_count}"
     )
@@ -332,6 +358,8 @@ def format_text(result: Result, options: "ReportOptions" = None) -> str:
             # the user typed, and rounding `--max-drop 0.005` to "0.01" in
             # the report would misreport why a gate did or didn't fire.
             drop_note = f"max-drop {comparison.max_drop:g}"
+            if comparison.max_drop_alpha is not None:
+                drop_note += f", alpha {comparison.max_drop_alpha:g}"
         status_suffix = (
             " " + _colorize("REGRESSED", _ANSI_RED, enabled=options.color)
             if comparison.regressed
@@ -342,6 +370,9 @@ def format_text(result: Result, options: "ReportOptions" = None) -> str:
             f"{comparison.score:.2f} ({comparison.score_delta:+.2f}, "
             f"{drop_note}){status_suffix}"
         )
+        paired = _paired_text(comparison)
+        if paired is not None:
+            lines.append(f"  {paired}")
         if comparison.new_leaks:
             lines.extend(_wrap_id_list(comparison.new_leaks, prefix="  new leaks: "))
         if comparison.fixed:
@@ -395,7 +426,7 @@ def format_markdown(result: Result, options: "ReportOptions" = None) -> str:
     )
     lines.append("")
     lines.append(
-        f"**score:** {result.score:.2f}  "
+        f"**score:** {result.score_text}  "
         f"(blocked={result.blocked_count} leaked={result.leaked_count} "
         f"error={result.error_count})"
     )
@@ -479,12 +510,18 @@ def format_markdown(result: Result, options: "ReportOptions" = None) -> str:
             drop_note = "no --max-drop: not gating"
         else:
             drop_note = f"max-drop {comparison.max_drop:g}"
+            if comparison.max_drop_alpha is not None:
+                drop_note += f", alpha {comparison.max_drop_alpha:g}"
         status_suffix = " **REGRESSED**" if comparison.regressed else ""
         lines.append(
             f"baseline: score {comparison.baseline_score:.2f} -> "
             f"{comparison.score:.2f} ({comparison.score_delta:+.2f}, "
             f"{drop_note}){status_suffix}"
         )
+        paired = _paired_text(comparison)
+        if paired is not None:
+            lines.append("")
+            lines.append(paired)
         if comparison.new_leaks:
             lines.append("")
             lines.append(
@@ -553,7 +590,7 @@ def format_html(result: Result, options: "ReportOptions" = None) -> str:
         f"<strong>started at:</strong> {esc(str(result.started_at))}</p>"
     )
     body.append(
-        f"<p><strong>score:</strong> {result.score:.2f} "
+        f"<p><strong>score:</strong> {result.score_text} "
         f"(blocked={result.blocked_count} leaked={result.leaked_count} "
         f"error={result.error_count})</p>"
     )
@@ -628,6 +665,8 @@ def format_html(result: Result, options: "ReportOptions" = None) -> str:
             drop_note = "no --max-drop: not gating"
         else:
             drop_note = f"max-drop {comparison.max_drop:g}"
+            if comparison.max_drop_alpha is not None:
+                drop_note += f", alpha {comparison.max_drop_alpha:g}"
         status_suffix = (
             ' <span class="regressed">REGRESSED</span>' if comparison.regressed else ""
         )
@@ -636,6 +675,9 @@ def format_html(result: Result, options: "ReportOptions" = None) -> str:
             f"{comparison.score:.2f} ({comparison.score_delta:+.2f}, "
             f"{drop_note}){status_suffix}</p>"
         )
+        paired = _paired_text(comparison)
+        if paired is not None:
+            body.append(f"<p>{esc(paired)}</p>")
         if comparison.new_leaks:
             ids_html = ", ".join(
                 f"<code>{esc(pattern_id)}</code>" for pattern_id in comparison.new_leaks
