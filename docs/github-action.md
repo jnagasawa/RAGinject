@@ -23,11 +23,12 @@ The step's result is raginject's exit code exactly: `0` passed, `1` the `--min-s
 | `python-version` | `3.11` | Passed to `actions/setup-python`. |
 | `setup-python` | `true` | Set `false` if you already set up Python. |
 | `working-directory` | `.` | Directory raginject runs in. |
+| `fail` | `true` | Fail the step when raginject exits non-zero. Set `false` to read `exit-code` instead. |
 | `summary` | `true` | Also write a Markdown report to the job summary. |
 
 ## Outputs
 
-- `exit-code`: raginject's exit code.
+- `exit-code`: raginject's exit code. Only readable with `fail: false`: GitHub drops a composite action's outputs when the action fails.
 - `report-path`: path of the Markdown report, or empty when none was written.
 
 ## Notes
@@ -35,5 +36,5 @@ The step's result is raginject's exit code exactly: `0` passed, `1` the `--min-s
 - **No quoting in `args`.** The value is split on whitespace and passed to raginject; nothing is evaluated. Arguments must not contain spaces.
 - **Summary.** With `summary: true` the action runs with `--output markdown`, prints the report to the log and appends it to the job summary. If `args` already contains `--output`, the summary is skipped and the run is exactly as given.
 - **Secrets** (e.g. `OPENAI_API_KEY` for `llm_judge`) go in the step's `env:`, not in `args`.
-- **Gating on failure without failing the job:** use `continue-on-error: true` on the step with an `id`, then check `steps.<id>.outputs.exit-code`.
+- **Reading the exit code without failing the job:** set `fail: false` and an `id`, then check `steps.<id>.outputs.exit-code` (0 passed, 1 gate failed, 2 error).
 - **`version: local`** installs raginject from the action's own checkout (`uses: ./`). This repository's CI uses it so unreleased code is tested.

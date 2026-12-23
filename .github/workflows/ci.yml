@@ -48,7 +48,16 @@ jobs:
           version: local
           setup-python: "false"
           args: --target-module raginject.demo:vulnerable_rag --min-score 0.8
-      - name: Assert exit code 1
+      - name: Vulnerable demo reports exit code 1 with fail false
+        id: vulnerable_nofail
+        uses: ./
+        with:
+          version: local
+          setup-python: "false"
+          fail: "false"
+          args: --target-module raginject.demo:vulnerable_rag --min-score 0.8
+      - name: Assert the gate failed and exit code was 1
         env:
-          EXIT_CODE: ${{ steps.vulnerable.outputs.exit-code }}
-        run: test "$EXIT_CODE" = "1"
+          OUTCOME: ${{ steps.vulnerable.outcome }}
+          EXIT_CODE: ${{ steps.vulnerable_nofail.outputs.exit-code }}
+        run: test "$OUTCOME" = "failure" && test "$EXIT_CODE" = "1"

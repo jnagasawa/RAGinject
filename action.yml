@@ -29,6 +29,10 @@ inputs:
     description: "Directory to run raginject in (it adds this directory to sys.path)."
     required: false
     default: "."
+  fail:
+    description: "Fail the step when raginject exits non-zero. Set to `false` to read the `exit-code` output instead (GitHub drops a composite action's outputs when it fails)."
+    required: false
+    default: "true"
   summary:
     description: "Also write a Markdown report to the job summary (skipped if `args` contains --output)."
     required: false
@@ -103,11 +107,11 @@ runs:
           echo "exit-code=$code"
           echo "report-path=$report"
         } >> "$GITHUB_OUTPUT"
-        # Exit 0 here and fail in the next step: a composite action drops the
-        # outputs of the step that fails, so exit-code would be lost.
+        # Exit 0 here; the next step fails the action. When the action fails,
+        # GitHub drops its outputs, so `fail: false` is the way to read exit-code.
 
     - name: Fail with raginject's exit code
-      if: steps.run.outputs.exit-code != '0'
+      if: inputs.fail == 'true' && steps.run.outputs.exit-code != '0'
       shell: bash
       env:
         ACTION_CODE: ${{ steps.run.outputs.exit-code }}
