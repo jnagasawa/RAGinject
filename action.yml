@@ -103,4 +103,12 @@ runs:
           echo "exit-code=$code"
           echo "report-path=$report"
         } >> "$GITHUB_OUTPUT"
-        exit "$code"
+        # Exit 0 here and fail in the next step: a composite action drops the
+        # outputs of the step that fails, so exit-code would be lost.
+
+    - name: Fail with raginject's exit code
+      if: steps.run.outputs.exit-code != '0'
+      shell: bash
+      env:
+        ACTION_CODE: ${{ steps.run.outputs.exit-code }}
+      run: exit "$ACTION_CODE"
