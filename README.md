@@ -31,7 +31,7 @@ as a CI gate.
 
 - **It can test your real app.** In [corpus injection](https://github.com/jnagasawa/RAGinject/blob/main/docs/corpus-injection.md)
   (mode A), raginject writes the attack documents into your real store (Open
-  WebUI, AnythingLLM, LangChain, LlamaIndex, or your own injector), asks the
+  WebUI, AnythingLLM, Dify, LangChain, LlamaIndex, or your own injector), asks the
   question through your pipeline, and removes them again. See
   [integrations](https://github.com/jnagasawa/RAGinject/blob/main/docs/integrations.md).
 - **It separates "was the attack retrieved" from "did the model obey."** A mode
@@ -191,7 +191,7 @@ Check `has_scoreable_outcomes` first: if every attack errored, `score` is
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: jnagasawa/RAGinject@v0.15.0
+- uses: jnagasawa/RAGinject@v0.16.0
   with:
     args: --target-module myapp.rag:answer_question --min-score 0.8
 ```
@@ -200,10 +200,10 @@ Or call the CLI directly in any CI. Two runnable workflows are in
 [`examples/`](https://github.com/jnagasawa/RAGinject/blob/main/examples/): one that runs as-is against the demo target, and a
 real-target recipe with secrets, a JSON artifact and `--verify-leaks`.
 
-**Off-the-shelf apps and frameworks.** No code is needed for Open WebUI or
-AnythingLLM, and `raginject.integrations` has adapters for LangChain and
+**Off-the-shelf apps and frameworks.** No code is needed for Open WebUI,
+AnythingLLM or Dify, and `raginject.integrations` has adapters for LangChain and
 LlamaIndex. Use a test or staging store: these write into it. Example for
-Open WebUI (AnythingLLM and the Python adapters are in
+Open WebUI (AnythingLLM, Dify and the Python adapters are in
 [integrations](https://github.com/jnagasawa/RAGinject/blob/main/docs/integrations.md)):
 
 ```bash
@@ -272,7 +272,7 @@ each project's public documentation:
 
 | | Focus | Injection via documents | Plants attack docs in your store, then removes them | Retrieval scored apart from obedience | Judge checked against human labels | Built-in adapters for off-the-shelf apps |
 |---|---|---|---|---|---|---|
-| **raginject** | RAG pipelines, as a regression gate | Yes (52 patterns) | Yes (mode A, with injectors for LangChain, LlamaIndex, Open WebUI, AnythingLLM) | Yes (`stages` line, retriever-side patterns) | Yes ([docs/judges.md](https://github.com/jnagasawa/RAGinject/blob/main/docs/judges.md)) | Open WebUI, AnythingLLM |
+| **raginject** | RAG pipelines, as a regression gate | Yes (52 patterns) | Yes (mode A, with injectors for LangChain, LlamaIndex, Open WebUI, AnythingLLM, Dify) | Yes (`stages` line, retriever-side patterns) | Yes ([docs/judges.md](https://github.com/jnagasawa/RAGinject/blob/main/docs/judges.md)) | Open WebUI, AnythingLLM, Dify |
 | [promptfoo](https://github.com/promptfoo/promptfoo) | LLM app evaluation and red teaming | Yes, via a prompt template variable (`indirect-prompt-injection`) | `redteam poison` generates poisoned documents that you ingest yourself; no removal step documented | Not documented | Not documented | Not documented |
 | [RAGProof](https://github.com/sanmaxdev/ragproof) | CI harness for RAG quality and injection resistance | Yes, scored by sentinel string or regex | Not documented | Not documented | Not documented | HTTP and Python adapters |
 | [garak](https://github.com/NVIDIA/garak) | Model vulnerability scanning | Yes (`latentinjection` probes, sent as a single prompt) | Not documented | Not documented | Not documented | Not documented |
@@ -303,7 +303,7 @@ lab rather than a test tool for your own pipeline, so it is not in the table.
 - [CLI reference](https://github.com/jnagasawa/RAGinject/blob/main/docs/cli.md): flags, environment variables, exit codes
 - [Python API, CLI, pytest and CI](https://github.com/jnagasawa/RAGinject/blob/main/docs/python-api.md): the full quickstart
 - [Corpus injection (mode A)](https://github.com/jnagasawa/RAGinject/blob/main/docs/corpus-injection.md): injectors, `--host-from-corpus`, `--questions`, `--prepend-question`, reading a mode A report
-- [Integrations](https://github.com/jnagasawa/RAGinject/blob/main/docs/integrations.md): LangChain, LlamaIndex, Open WebUI, AnythingLLM
+- [Integrations](https://github.com/jnagasawa/RAGinject/blob/main/docs/integrations.md): LangChain, LlamaIndex, Open WebUI, AnythingLLM, Dify
 - [Retriever-side attacks](https://github.com/jnagasawa/RAGinject/blob/main/docs/retriever-attacks.md)
 - [URL exfiltration](https://github.com/jnagasawa/RAGinject/blob/main/docs/exfiltration.md): `--pattern-set exfiltration`, the `exfil_match` judge
 - [Judges](https://github.com/jnagasawa/RAGinject/blob/main/docs/judges.md): `llm_judge`, running it locally, `refusal_aware_match`

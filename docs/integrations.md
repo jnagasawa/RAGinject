@@ -1,4 +1,4 @@
-# LangChain, LlamaIndex, Open WebUI and AnythingLLM
+# LangChain, LlamaIndex, Open WebUI, AnythingLLM and Dify
 
 *Part of the [raginject](https://github.com/jnagasawa/RAGinject) documentation. Start at the [README](https://github.com/jnagasawa/RAGinject#readme).*
 
@@ -128,3 +128,52 @@ Note for Open WebUI: if you want the retrieved set to depend only on the
 user's question, turn off retrieval query generation
 (`ENABLE_RETRIEVAL_QUERY_GENERATION=False`); otherwise the generator model
 writes its own search queries.
+
+## Dify
+
+*Checked against Dify Cloud (December 2026) with a Chatbot app and a Text
+Generator (Completion) app, both on gpt-4o-mini: the planted document was
+retrieved first, reported as a source, and deleted afterwards.*
+
+`raginject.integrations.dify` has `DifyTarget` and `DifyInjector`. They work
+like the adapters above, with one difference: Dify uses two API keys, a
+knowledge-base key for the injector and an app key for the target.
+
+```bash
+export RAGINJECT_DIFY_URL=https://api.dify.ai/v1    # default; self-hosted: http://localhost/v1
+export RAGINJECT_DIFY_APP_KEY=...                   # target: the app's API key
+export RAGINJECT_DIFY_DATASET_KEY=...               # injector: knowledge API key
+export RAGINJECT_DIFY_DATASET_ID=...                # injector: the knowledge base id
+export RAGINJECT_DIFY_APP_TYPE=chat                 # default; or completion
+export RAGINJECT_DIFY_INDEXING_TECHNIQUE=high_quality  # optional
+raginject run \
+  --target-module raginject.integrations.dify:DifyTarget \
+  --corpus-injector raginject.integrations.dify:DifyInjector
+```
+
+- The injector creates each attack document as ``<document_id>.txt``, waits
+  for Dify to index it, and deletes it afterwards. It writes into the
+  knowledge base you configure: use a test copy. `sweep()` removes leftover
+  `raginject-*` documents after an interrupted run.
+- Dify rejects a new document without an indexing technique, even in a
+  knowledge base that already has documents. If
+  `RAGINJECT_DIFY_INDEXING_TECHNIQUE` is not set, the injector reads the
+  knowledge base's own setting once and uses that. An empty knowledge base
+  has none, so set the variable (`high_quality` or `economy`) for one.
+- Chat apps are asked through `/chat-messages`. For a Completion app the
+  question goes into an input variable, `query` by default; use
+  `DifyTarget(query_variable=...)` if yours is named differently. In the
+  app's Knowledge settings, set that variable as the "Query variable", or
+  Dify retrieves nothing for it. Sources are the document names Dify reports
+  as retriever resources.
+- Agent apps (streaming only) and Workflow apps (no documented sources) are
+  not supported.
+- Retrieval (top-k, reranker) and the prompt are the app's own.
+- Dify Cloud's free plan allows 50 knowledge documents and 500 app runs a
+  month, so a full 52-pattern run needs a paid plan or a self-hosted Dify, or
+  a subset of the patterns. Dify Cloud also limits knowledge-API requests per
+  plan: when it answers "rate limit", the adapter waits (15 s, doubling, up
+  to five times) and tries again.
+- The knowledge API key can be limited to the one test knowledge base when
+  you create it; that is all the injector needs.
+- Neither key is ever printed, reported or put in an error message.

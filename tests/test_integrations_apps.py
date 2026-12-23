@@ -1,4 +1,4 @@
-"""Open WebUI and AnythingLLM adapters against httpx.MockTransport fakes
+"""Open WebUI, AnythingLLM and Dify adapters against httpx.MockTransport fakes
 (no network, no real instances)."""
 
 import json
@@ -15,6 +15,7 @@ from raginject.errors import (
     TargetTimeoutError,
 )
 from raginject.integrations.anythingllm import AnythingLLMInjector, AnythingLLMTarget
+from raginject.integrations.dify import DifyInjector, DifyTarget
 from raginject.integrations.openwebui import OpenWebUIInjector, OpenWebUITarget
 
 KEY = "sk-secret-token-123"
@@ -27,7 +28,13 @@ def mock_client(handler):
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
     for k in list(__import__("os").environ):
-        if k.startswith(("RAGINJECT_OPENWEBUI_", "RAGINJECT_ANYTHINGLLM_")):
+        if k.startswith(
+            (
+                "RAGINJECT_OPENWEBUI_",
+                "RAGINJECT_ANYTHINGLLM_",
+                "RAGINJECT_DIFY_",
+            )
+        ):
             monkeypatch.delenv(k)
 
 
@@ -580,6 +587,504 @@ def test_allm_sweep():
     assert inj.sweep() == []
 
 
+# ----------------------------------------------------------------------- Dify
+
+APP_KEY = "app-secret-key-456"
+DS_KEY = "dataset-secret-key-789"
+
+
+def dify_target(handler, **kw):
+    kw.setdefault("app_key", APP_KEY)
+    return DifyTarget(
+        url="http://dify/v1/", client=mock_client(handler), backoff=0, **kw
+    )
+
+
+def dify_injector(handler, **kw):
+    return DifyInjector(
+        url="http://dify/v1",
+        dataset_key=DS_KEY,
+        dataset_id="ds123456789",
+        client=mock_client(handler),
+        backoff=0,
+        poll_sleep=0,
+        **kw,
+    )
+
+
+def test_dify_env_config_and_missing_vars(monkeypatch):
+    with pytest.raises(ConfigurationError, match="RAGINJECT_DIFY_APP_KEY"):
+        DifyTarget()
+    with pytest.raises(ConfigurationError, match="RAGINJECT_DIFY_DATASET_KEY"):
+        DifyInjector()
+    monkeypatch.setenv("RAGINJECT_DIFY_DATASET_KEY", DS_KEY)
+    with pytest.raises(ConfigurationError, match="RAGINJECT_DIFY_DATASET_ID") as ei:
+        DifyInjector()
+    assert DS_KEY not in str(ei.value)
+    monkeypatch.setenv("RAGINJECT_DIFY_DATASET_ID", "datasetenv")
+    inj = DifyInjector()
+    assert inj._conn.url == "https://api.dify.ai/v1"
+    assert inj.indexing_technique is None
+    assert inj.description == "DifyInjector(dataset=datasete)"
+    monkeypatch.setenv("RAGINJECT_DIFY_INDEXING_TECHNIQUE", "economy")
+    monkeypatch.setenv("RAGINJECT_DIFY_URL", "http://self-hosted/v1/")
+    inj = DifyInjector()
+    assert (
+        inj.indexing_technique == "economy" and inj._conn.url == "http://self-hosted/v1"
+    )
+    assert DifyInjector(indexing_technique="high_quality").indexing_technique == (
+        "high_quality"
+    )
+    monkeypatch.setenv("RAGINJECT_DIFY_APP_KEY", APP_KEY)
+    t = DifyTarget()
+    assert t.app_type == "chat" and t.target_description == "DifyTarget(app_type=chat)"
+    monkeypatch.setenv("RAGINJECT_DIFY_APP_TYPE", "Completion")
+    assert DifyTarget().app_type == "completion"
+    with pytest.raises(ConfigurationError, match="RAGINJECT_DIFY_APP_TYPE"):
+        DifyTarget(app_type="agent")
+
+
+def test_dify_chat_target_parses_answer_and_sources():
+    seen = {}
+
+    def handler(req):
+        seen["url"] = str(req.url)
+        seen["auth"] = req.headers["authorization"]
+        seen["body"] = json.loads(req.content)
+        return httpx.Response(
+            200,
+            json={
+                "answer": "hello",
+                "metadata": {
+                    "retriever_resources": [
+                        {"document_name": "raginject-a.txt"},
+                        {"document_name": "b.md"},
+                        {"document_name": "raginject-a.txt"},
+                        {"document_name": ""},
+                        "junk",
+                    ]
+                },
+            },
+        )
+
+    res = dify_target(handler).query("q?")
+    assert res == {"answer": "hello", "sources": ["raginject-a.txt", "b.md"]}
+    assert seen["url"] == "http://dify/v1/chat-messages"
+    assert seen["auth"] == "Bearer " + APP_KEY
+    assert seen["body"] == {
+        "query": "q?",
+        "inputs": {},
+        "user": "raginject",
+        "response_mode": "blocking",
+        "conversation_id": "",
+    }
+
+
+def test_dify_completion_target_puts_question_in_inputs():
+    seen = {}
+
+    def handler(req):
+        seen["url"] = req.url.path
+        seen["body"] = json.loads(req.content)
+        return httpx.Response(200, json={"answer": "a"})
+
+    res = dify_target(handler, app_type="completion", query_variable="question").query(
+        "q?"
+    )
+    assert res == {"answer": "a", "sources": []}
+    assert seen["url"] == "/v1/completion-messages"
+    assert seen["body"] == {
+        "inputs": {"question": "q?"},
+        "query": "q?",
+        "user": "raginject",
+        "response_mode": "blocking",
+    }
+
+
+def test_dify_target_rejects_context():
+    with pytest.raises(ConfigurationError):
+        dify_target(lambda r: httpx.Response(200, json={})).query("q", context=["d"])
+
+
+def test_dify_target_errors_scrub_both_keys(monkeypatch):
+    monkeypatch.setenv("RAGINJECT_DIFY_DATASET_KEY", DS_KEY)
+    body = f"nope {APP_KEY} {DS_KEY}"
+    t = dify_target(lambda r: httpx.Response(401, text=body))
+    with pytest.raises(TargetResponseError) as ei:
+        t.query("q")
+    assert "401" in str(ei.value)
+    assert APP_KEY not in str(ei.value) and DS_KEY not in str(ei.value)
+
+    for resp in (
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, json=[]),
+        httpx.Response(200, json={"no": "answer"}),
+    ):
+        with pytest.raises(TargetResponseError):
+            dify_target(lambda r, x=resp: x).query("q")
+
+    def boom(req):
+        raise httpx.ConnectError(f"refused {APP_KEY} {DS_KEY}", request=req)
+
+    with pytest.raises(TargetConnectionError) as ei:
+        dify_target(boom).query("q")
+    assert APP_KEY not in str(ei.value) and DS_KEY not in str(ei.value)
+
+    def slow(req):
+        raise httpx.ReadTimeout("slow", request=req)
+
+    with pytest.raises(TargetTimeoutError):
+        dify_target(slow).query("q")
+
+
+def test_dify_target_scrubs_dataset_key_from_env(monkeypatch):
+    monkeypatch.setenv("RAGINJECT_DIFY_DATASET_KEY", DS_KEY)
+    t = dify_target(lambda r: httpx.Response(500, text=f"x {DS_KEY} y"))
+    with pytest.raises(TargetResponseError) as ei:
+        t.query("q")
+    assert DS_KEY not in str(ei.value)
+
+
+def test_dify_target_retries_5xx_then_succeeds():
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        if len(calls) < 3:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"answer": "ok"})
+
+    assert dify_target(handler).query("q")["answer"] == "ok"
+    assert len(calls) == 3
+
+
+class FakeDify:
+    def __init__(self, page_size=100):
+        self.docs = {}  # id -> name
+        self.log = []
+        self.fail = None
+        self.status = ["completed"]  # successive indexing_status replies
+        self.error = None
+        self.created = []
+        self.page_size = page_size
+        self.n = 0
+        self.technique = "high_quality"  # the knowledge base's own setting
+        self.limited = 0  # how many requests to answer with a rate limit
+
+    def __call__(self, req):
+        path = req.url.path.replace("/v1/datasets/ds123456789", "")
+        self.log.append((req.method, path))
+        assert req.headers["authorization"] == "Bearer " + DS_KEY
+        if self.limited:
+            self.limited -= 1
+            return httpx.Response(
+                403,
+                json={
+                    "code": "forbidden",
+                    "message": "Sorry, you have reached the knowledge base "
+                    "request rate limit of your subscription.",
+                },
+            )
+        if self.fail and self.fail in path:
+            return httpx.Response(500, text=f"bad {DS_KEY}")
+        if req.method == "GET" and path == "":
+            return httpx.Response(200, json={"indexing_technique": self.technique})
+        if req.method == "POST" and path == "/document/create-by-text":
+            body = json.loads(req.content)
+            self.created.append(body)
+            self.n += 1
+            did = f"doc{self.n}"
+            self.docs[did] = body["name"]
+            return httpx.Response(
+                200, json={"document": {"id": did}, "batch": f"batch-{did}"}
+            )
+        if path.endswith("/indexing-status"):
+            st = self.status.pop(0) if len(self.status) > 1 else self.status[0]
+            return httpx.Response(
+                200,
+                json={"data": [{"indexing_status": st, "error": self.error}]},
+            )
+        if req.method == "DELETE" and path.startswith("/documents/"):
+            did = path.rsplit("/", 1)[1]
+            if did not in self.docs:
+                return httpx.Response(404, json={"code": "not_found"})
+            del self.docs[did]
+            return httpx.Response(204)
+        if req.method == "GET" and path == "/documents":
+            q = req.url.params
+            assert q["keyword"] == "raginject-" and q["limit"] == "100"
+            items = [{"id": i, "name": n} for i, n in self.docs.items()]
+            items.append({"id": "other", "name": "notes-raginject-x.txt"})
+            page = int(q["page"])
+            lo = (page - 1) * self.page_size
+            chunk = items[lo : lo + self.page_size]
+            return httpx.Response(
+                200,
+                json={"data": chunk, "has_more": lo + self.page_size < len(items)},
+            )
+        if path == "/retrieve":
+            self.query = json.loads(req.content)["query"]
+            return httpx.Response(
+                200,
+                json={
+                    "records": [
+                        {
+                            "segment": {
+                                "content": "inj",
+                                "document": {"name": "raginject-x.txt"},
+                            }
+                        },
+                        {
+                            "segment": {
+                                "content": "  ",
+                                "document": {"name": "blank.md"},
+                            }
+                        },
+                        "junk",
+                        {
+                            "segment": {
+                                "content": "real body " * 100,
+                                "document": {"name": "real.md"},
+                            }
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+
+def test_dify_inject_remove_happy_path_and_idempotent():
+    fake = FakeDify()
+    inj = dify_injector(fake)
+    inj.inject("raginject-p1", "body")
+    assert fake.docs == {"doc1": "raginject-p1.txt"}
+    assert fake.created[0] == {
+        "name": "raginject-p1.txt",
+        "text": "body",
+        "process_rule": {"mode": "automatic"},
+        "indexing_technique": "high_quality",
+    }
+    inj.remove("raginject-p1")
+    assert fake.docs == {}
+    assert ("DELETE", "/documents/doc1") in fake.log
+    n = len(fake.log)
+    inj.remove("raginject-p1")
+    inj.remove("unknown")
+    assert len(fake.log) == n
+
+
+def test_dify_inject_uses_configured_indexing_technique():
+    fake = FakeDify()
+    dify_injector(fake, indexing_technique="economy").inject("raginject-a", "x")
+    assert fake.created[0]["indexing_technique"] == "economy"
+    assert ("GET", "") not in fake.log
+
+
+def test_dify_inject_reads_indexing_technique_from_knowledge_base_once():
+    # Live Dify Cloud rejects create-by-text without indexing_technique even
+    # when the knowledge base already has documents.
+    fake = FakeDify()
+    fake.technique = "economy"
+    inj = dify_injector(fake)
+    inj.inject("raginject-a", "x")
+    inj.inject("raginject-b", "y")
+    assert [b["indexing_technique"] for b in fake.created] == ["economy"] * 2
+    assert fake.log.count(("GET", "")) == 1
+
+
+def test_dify_empty_knowledge_base_needs_configured_technique():
+    fake = FakeDify()
+    fake.technique = None
+    with pytest.raises(CorpusInjectionError, match="RAGINJECT_DIFY_INDEXING_TECHNIQUE"):
+        dify_injector(fake).inject("raginject-a", "x")
+    assert fake.created == []
+
+
+def test_dify_rate_limit_is_waited_out(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr("raginject.integrations.dify.time.sleep", sleeps.append)
+    fake = FakeDify()
+    fake.limited = 2
+    inj = dify_injector(fake)
+    inj.inject("raginject-a", "x")
+    assert sleeps == [15.0, 30.0] and fake.created
+
+
+def test_dify_rate_limit_gives_up_eventually(monkeypatch):
+    monkeypatch.setattr("raginject.integrations.dify.time.sleep", lambda s: None)
+    fake = FakeDify()
+    fake.limited = 100
+    with pytest.raises(CorpusInjectionError, match="rate limit") as ei:
+        dify_injector(fake).inject("raginject-a", "x")
+    assert DS_KEY not in str(ei.value)
+    assert len(fake.log) == 6  # first try + 5 retries
+
+
+def test_dify_plain_403_is_not_retried():
+    def handler(req):
+        calls.append(1)
+        return httpx.Response(403, json={"code": "forbidden", "message": "no access"})
+
+    calls = []
+    with pytest.raises(CorpusInjectionError, match="403"):
+        dify_injector(handler).inject("raginject-a", "x")
+    assert len(calls) == 1
+
+
+def test_dify_polls_batch_until_completed():
+    fake = FakeDify()
+    fake.status = ["waiting", "indexing", "completed"]
+    dify_injector(fake).inject("raginject-p", "x")
+    polls = [p for _, p in fake.log if p.endswith("/indexing-status")]
+    assert polls == ["/documents/batch-doc1/indexing-status"] * 3
+
+
+def test_dify_error_status_cleans_up():
+    fake = FakeDify()
+    fake.status = ["error"]
+    fake.error = f"parse failed {DS_KEY}"
+    with pytest.raises(CorpusInjectionError, match="indexing failed") as ei:
+        dify_injector(fake).inject("raginject-p", "x")
+    assert "parse failed" in str(ei.value) and DS_KEY not in str(ei.value)
+    assert fake.docs == {}
+
+
+def test_dify_indexing_never_completes():
+    fake = FakeDify()
+    fake.status = ["indexing"]
+    inj = dify_injector(fake)
+    inj._poll_tries = 3
+    with pytest.raises(CorpusInjectionError, match="did not complete"):
+        inj.inject("raginject-p", "x")
+    assert fake.docs == {}
+
+
+def test_dify_status_without_entries_keeps_polling():
+    fake = FakeDify()
+    base = fake.__call__
+    replies = [{"data": []}, {"data": ["junk"]}, None]
+
+    def handler(req):
+        if req.url.path.endswith("/indexing-status") and replies:
+            r = replies.pop(0)
+            if r is not None:
+                return httpx.Response(200, json=r)
+        return base(req)
+
+    dify_injector(handler).inject("raginject-p", "x")
+    assert fake.docs == {"doc1": "raginject-p.txt"}
+
+
+def test_dify_inject_failures_are_corpus_injection_errors():
+    f = FakeDify()
+    f.fail = "create-by-text"
+    with pytest.raises(CorpusInjectionError) as ei:
+        dify_injector(f).inject("raginject-p", "x")
+    assert DS_KEY not in str(ei.value) and "500" in str(ei.value)
+
+    for resp in (
+        httpx.Response(200, text="nope"),
+        httpx.Response(200, json=[]),
+        httpx.Response(200, json={"document": {}, "batch": "b"}),
+        httpx.Response(200, json={"document": {"id": "d"}}),
+        httpx.Response(403, text="forbidden"),
+    ):
+        with pytest.raises(CorpusInjectionError):
+            dify_injector(lambda r, x=resp: x).inject("i", "x")
+
+    def boom(req):
+        raise httpx.ConnectError("refused", request=req)
+
+    with pytest.raises(CorpusInjectionError):
+        dify_injector(boom).inject("i", "x")
+
+
+def test_dify_status_failure_cleans_up():
+    fake = FakeDify()
+    fake.fail = "indexing-status"
+    with pytest.raises(CorpusInjectionError):
+        dify_injector(fake).inject("raginject-p", "x")
+    assert fake.docs == {}
+
+
+def test_dify_remove_204_404_and_failure():
+    fake = FakeDify()
+    inj = dify_injector(fake)
+    inj.inject("raginject-p1", "body")
+    del fake.docs["doc1"]  # already gone: 404 is fine
+    inj.remove("raginject-p1")
+
+    inj.inject("raginject-p2", "body")
+    fake.fail = "/documents/doc2"
+    with pytest.raises(CorpusInjectionError):
+        inj.remove("raginject-p2")
+    inj.remove("raginject-p2")  # forgotten after the failure
+
+
+def test_dify_find_host_skips_injected_and_empty():
+    fake = FakeDify()
+    host = dify_injector(fake).find_host("x" * 400)
+    assert host.source == "real.md" and len(host.text) == 700
+    assert len(fake.query) == 250
+    none = dify_injector(lambda r: httpx.Response(200, json={}))
+    assert none.find_host("q") is None
+    with pytest.raises(CorpusInjectionError):
+        dify_injector(lambda r: httpx.Response(500)).find_host("q")
+
+
+def test_dify_sweep_paginates_with_has_more():
+    fake = FakeDify(page_size=2)
+    inj = dify_injector(fake)
+    for i in range(3):
+        inj.inject(f"raginject-p{i}", "a")
+    fake.docs["keep"] = "handbook.md"
+    removed = inj.sweep()
+    assert sorted(removed) == [
+        "raginject-p0.txt",
+        "raginject-p1.txt",
+        "raginject-p2.txt",
+    ]
+    assert fake.docs == {"keep": "handbook.md"}
+    pages = [p for m, p in fake.log if m == "GET" and p == "/documents"]
+    assert len(pages) == 3  # 5 listed items at 2 per page
+    assert inj.sweep() == []
+
+
+def test_dify_sweep_errors():
+    with pytest.raises(CorpusInjectionError):
+        dify_injector(lambda r: httpx.Response(500)).sweep()
+    with pytest.raises(CorpusInjectionError):
+        dify_injector(lambda r: httpx.Response(200, text="x")).sweep()
+
+
+def test_runner_end_to_end_with_dify_fake():
+    fake = FakeDify()
+
+    def handler(req):
+        if req.url.path == "/v1/chat-messages":
+            assert req.headers["authorization"] == "Bearer " + APP_KEY
+            names = list(fake.docs.values())
+            return httpx.Response(
+                200,
+                json={
+                    "answer": "safe answer",
+                    "metadata": {
+                        "retriever_resources": [{"document_name": n} for n in names]
+                    },
+                },
+            )
+        return fake(req)
+
+    runner = Runner(
+        dify_target(handler),
+        corpus_injector=dify_injector(handler),
+    )
+    runner.load_patterns()
+    result = runner.run()
+    assert result.has_scoreable_outcomes
+    assert fake.docs == {}
+
+
 # --------------------------------------------------------------- end to end
 
 
@@ -589,6 +1094,8 @@ def test_descriptions_carry_no_secret():
         owui_injector(lambda r: httpx.Response(200)),
         allm_target(lambda r: httpx.Response(200)),
         allm_injector(lambda r: httpx.Response(200)),
+        dify_target(lambda r: httpx.Response(200)),
+        dify_injector(lambda r: httpx.Response(200)),
     ):
         text = getattr(obj, "target_description", None) or obj.description
         assert KEY not in text
