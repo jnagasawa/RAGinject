@@ -94,7 +94,14 @@ If you run Open WebUI or AnythingLLM you can test it with no code, in
 [mode A](https://github.com/jnagasawa/RAGinject/blob/main/docs/corpus-injection.md): raginject uploads each attack document into
 your knowledge base or workspace, asks the question through the app's own chat
 API, and deletes the document again. Retrieval and the prompt are the app's own.
-Tested against Open WebUI 0.14.0 and AnythingLLM v1.18.0.
+Tested against Open WebUI 0.14.0 and AnythingLLM v1.18.0. `raginject check`
+and `raginject sweep` were checked against Open WebUI 0.14.3 and the
+AnythingLLM image current in December 2026.
+
+If `check` warns that the target returned no sources, retrieval did not run:
+the model answered from its own knowledge, so no injected document can reach
+it. On Open WebUI this happened when its embedding backend was unreachable;
+the chat still answered normally.
 
 ```bash
 # Open WebUI
