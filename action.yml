@@ -12,7 +12,7 @@ inputs:
   version:
     description: "raginject version to install: an exact version, `latest`, or `local` (install from this action's own checkout; used by this repo's CI)."
     required: false
-    default: "0.14.0"
+    default: "0.15.0"
   extras:
     description: "Comma-separated pip extras to install, e.g. `llm-judge`."
     required: false
@@ -62,7 +62,7 @@ runs:
       run: |
         set -euo pipefail
         if ! [[ "$ACTION_VERSION" =~ ^(latest|local|[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?)$ ]]; then
-          echo "::error::invalid version input; use an exact version like 0.14.0, 'latest' or 'local'"
+          echo "::error::invalid version input; use an exact version like 0.15.0, 'latest' or 'local'"
           exit 2
         fi
         if ! [[ "$ACTION_EXTRAS" =~ ^[A-Za-z0-9_.,-]*$ ]]; then

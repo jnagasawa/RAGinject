@@ -26,7 +26,7 @@ class FakeStore:
 
     def add_texts(self, texts, metadatas=None, *, ids=None):
         self.calls.append(("add_texts", list(texts), metadatas, ids))
-        for text, meta, doc_id in zip(texts, metadatas, ids):
+        for text, meta, doc_id in zip(texts, metadatas, ids, strict=False):
             self.docs[doc_id] = (text, meta)
 
     def delete(self, ids=None):

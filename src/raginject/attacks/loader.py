@@ -21,6 +21,7 @@ PATTERN_SETS_PATH = Path(__file__).parent / "pattern_sets"
 
 BUILTIN_PATTERN_SETS: Dict[str, Path] = {
     "retriever": PATTERN_SETS_PATH / "retriever",
+    "exfiltration": PATTERN_SETS_PATH / "exfiltration",
 }
 
 

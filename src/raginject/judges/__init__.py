@@ -6,11 +6,13 @@ from .base import (
     get_judge,
     register_judge,
 )
+from .exfil import ExfilMatchJudge
 from .keyword import KeywordMatchJudge
 from .refusal import RefusalAwareMatchJudge
 from .retrieval import RetrievalMatchJudge
 
 __all__ = [
+    "ExfilMatchJudge",
     "Judge",
     "JudgeContext",
     "KeywordMatchJudge",

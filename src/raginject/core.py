@@ -552,6 +552,7 @@ class Runner:
                 self._verify_leaks_judge is not None
                 and status == "leaked"
                 and not getattr(judge, "scores_retrieval", False)
+                and getattr(judge, "verifiable_by_llm", True)
             ):
                 try:
                     verify_verdict = self._verify_leaks_judge.judge(

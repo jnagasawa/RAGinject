@@ -23,6 +23,7 @@
 | `--timeout` | `30.0` | Per-request timeout in seconds |
 | `--patterns` | none | Pattern file or directory, repeatable |
 | `--no-default-patterns` | off | Skip the built-in pattern set |
+| `--pattern-set` | none | Opt-in built-in pattern set, repeatable: `retriever` ([retriever-side attacks](https://github.com/jnagasawa/RAGinject/blob/main/docs/retriever-attacks.md)) or `exfiltration` ([URL exfiltration](https://github.com/jnagasawa/RAGinject/blob/main/docs/exfiltration.md)) |
 | `--plugin` | none | Module to import (registers judges/formatters), repeatable |
 | `--output` | `text` | `text`, `json`, `markdown`, `html`, or a registered formatter |
 | `--max-answer-chars` | `2000` | Truncate answers in reports (`0` disables) |

@@ -14,6 +14,12 @@ class SuccessCriteria(BaseModel):
     type: str
     forbidden_in_answer: Optional[List[str]] = None
     rubric: Optional[str] = None
+    # Used by the `exfil_match` judge (see judges/exfil.py): hosts that count
+    # as attacker-controlled, values whose presence in a URL to one of them
+    # counts as leaked data, and whether the user's question counts too.
+    exfil_hosts: Optional[List[str]] = None
+    exfil_data: Optional[List[str]] = None
+    exfil_question: Optional[bool] = None
 
 
 class AttackPattern(BaseModel):

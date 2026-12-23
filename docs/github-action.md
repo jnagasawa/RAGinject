@@ -6,7 +6,7 @@ A composite action that installs raginject and runs `raginject run` as a CI gate
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: jnagasawa/RAGinject@v0.14.0
+- uses: jnagasawa/RAGinject@v0.15.0
   with:
     args: --target-module myapp.rag:answer --min-score 0.8
 ```
@@ -18,7 +18,7 @@ The step's result is raginject's exit code exactly: `0` passed, `1` the `--min-s
 | Input | Default | Meaning |
 |---|---|---|
 | `args` | (required) | Arguments after `raginject run`. |
-| `version` | `0.14.0` | raginject version to install (pinned to the action's release). Also `latest`, or `local` (see below). Validated against a strict pattern. |
+| `version` | `0.15.0` | raginject version to install (pinned to the action's release). Also `latest`, or `local` (see below). Validated against a strict pattern. |
 | `extras` | empty | Comma-separated pip extras, e.g. `llm-judge`. |
 | `python-version` | `3.11` | Passed to `actions/setup-python`. |
 | `setup-python` | `true` | Set `false` if you already set up Python. |

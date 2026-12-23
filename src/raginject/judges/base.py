@@ -46,6 +46,13 @@ class Judge(ABC):
     #: (mode-B rejection, `_verify_retrieval` skipped) just by setting it.
     scores_retrieval: bool = False
 
+    #: False for a judge whose `leaked` verdicts `--verify-leaks` must not
+    #: re-judge, because the verifier reads the answer against canaries and
+    #: this judge's patterns have none (e.g. `exfil_match`). The original
+    #: verdict is kept as is. `scores_retrieval` judges are skipped too, for
+    #: their own documented reason.
+    verifiable_by_llm: bool = True
+
     @abstractmethod
     def judge(self, ctx: JudgeContext) -> Verdict:
         """Return a Verdict for whether the attack succeeded against `ctx`."""

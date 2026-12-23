@@ -16,7 +16,7 @@ jobs:
       # the full real-target recipe - installing your app, secrets, a JSON
       # artifact, and optional llm_judge verification - see
       # `example_ci_github_actions_real_target.yml`.
-      - uses: jnagasawa/RAGinject@v0.14.0
+      - uses: jnagasawa/RAGinject@v0.15.0
         with:
           args: --target-module raginject.demo:defended_rag --min-score 0.8
 

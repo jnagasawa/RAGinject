@@ -278,7 +278,7 @@ class OpenWebUIInjector(CorpusInjector):
             data = {}
         texts = (data.get("documents") or [[]])[0]
         metas = (data.get("metadatas") or [[]])[0]
-        for text, meta in zip(texts, metas):
+        for text, meta in zip(texts, metas, strict=False):
             name = str((meta or {}).get("name", ""))
             if "raginject-" in name or not (text or "").strip():
                 continue

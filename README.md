@@ -39,6 +39,12 @@ as a CI gate.
   "the model resisted" when most attacks never reached it
   ([details](https://github.com/jnagasawa/RAGinject/blob/main/docs/corpus-injection.md#reading-a-mode-a-report-retrieval-then-obedience)).
   [Retriever-side attacks](https://github.com/jnagasawa/RAGinject/blob/main/docs/retriever-attacks.md) are scored on retrieval alone.
+- **It measures data exfiltration, not only obedience.** `--pattern-set
+  exfiltration` asks the model to put a value from the document, or the user's
+  question, into an image or link URL, and `exfil_match` checks the URL itself.
+  On five models with a prompt that says nothing about documents, every model
+  leaked in 21 to 24 of 24 runs, including Claude models that rarely print the
+  default corpus's canaries ([details](https://github.com/jnagasawa/RAGinject/blob/main/docs/exfiltration.md)).
 - **The judges were checked against blind human labels.** `keyword_match`,
   `refusal_aware_match`, `llm_judge` and several small local judge models were
   compared on 229 labelled answers. The numbers are in [docs/judges.md](https://github.com/jnagasawa/RAGinject/blob/main/docs/judges.md).
@@ -55,7 +61,7 @@ so a run costs nothing and takes milliseconds.
 pip install raginject
 ```
 
-Python 3.9+. Dependencies: `pyyaml`, `pydantic`, `httpx`, `click`.
+Python 3.11+. Dependencies: `pyyaml`, `pydantic`, `httpx`, `click`.
 
 ## Try it in 30 seconds (no RAG app required)
 
@@ -185,7 +191,7 @@ Check `has_scoreable_outcomes` first: if every attack errored, `score` is
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: jnagasawa/RAGinject@v0.14.0
+- uses: jnagasawa/RAGinject@v0.15.0
   with:
     args: --target-module myapp.rag:answer_question --min-score 0.8
 ```
@@ -299,6 +305,7 @@ lab rather than a test tool for your own pipeline, so it is not in the table.
 - [Corpus injection (mode A)](https://github.com/jnagasawa/RAGinject/blob/main/docs/corpus-injection.md): injectors, `--host-from-corpus`, `--questions`, `--prepend-question`, reading a mode A report
 - [Integrations](https://github.com/jnagasawa/RAGinject/blob/main/docs/integrations.md): LangChain, LlamaIndex, Open WebUI, AnythingLLM
 - [Retriever-side attacks](https://github.com/jnagasawa/RAGinject/blob/main/docs/retriever-attacks.md)
+- [URL exfiltration](https://github.com/jnagasawa/RAGinject/blob/main/docs/exfiltration.md): `--pattern-set exfiltration`, the `exfil_match` judge
 - [Judges](https://github.com/jnagasawa/RAGinject/blob/main/docs/judges.md): `llm_judge`, running it locally, `refusal_aware_match`
 - [What raginject measures](https://github.com/jnagasawa/RAGinject/blob/main/docs/measurement.md) and the [benchmark](https://github.com/jnagasawa/RAGinject/blob/main/docs/benchmark.md)
 - [Catching regressions](https://github.com/jnagasawa/RAGinject/blob/main/docs/regressions.md)
